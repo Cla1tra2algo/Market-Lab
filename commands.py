@@ -1,12 +1,12 @@
 import questionary
-import data_extraction as de
+import data_extraction_service as de
 import sqlite3
 import applications as app
 from   questionary import *
 from rich.console import Console
-import graph_plot as gp
+
 import event as ev
-import stat_making as sm
+
 from pathlib import Path
 import os
 import re
@@ -22,8 +22,13 @@ from validation_of_user_entries import *
 from datetime import *
 
 from database import *
-from data_extraction import *
+from data_extraction_service import *
 from display import *
+
+from indicators_service import *
+from events_service import *
+from stat_service import *
+from graph_plot_service import *
 
 DISPLAY_WIDTH = 100
 
@@ -264,7 +269,7 @@ def data_base(pointer, logo, config, err_color):
     if rep == "Open a database":
 
         while True:
-            file = questionary.path("Database file (.db): ").ask()
+            file = questionary.path("Database file (.db): ", default="marketlab_database_", style=config).ask()
             if not is_marketlad_database(file) :
                 questionary.print("❌ This is not a Market Lab database.", style=err_color)
             elif is_marketlad_database:
@@ -354,371 +359,7 @@ def manage_custom_indicators_and_events(pointer, err_color, custom_indicator_dic
 
     return None
  
-def calculate_stats(active_database, pointer, config, indications_color):
-
-    cursor = active_database.cursor
-
-    print(""*80, end="\r")
-    print("📊 Calculate Statistics")
-    print("")
-
-    cursor.execute("""PRAGMA table_info(candles)""")
-    existing_parameters = [row[1] for row in cursor.fetchall()]
-    existing_parameters.remove("open_time")
-
-    cursor.execute("""PRAGMA table_info(status)""")
-    existing_status = [row[1] for row in cursor.fetchall()]
-    existing_status.remove("open_time")
-    rep = questionary.select("Choose a chart type:", choices=["Classic chart", "Heat map"], pointer=pointer, style=config).ask()
-
-    if not existing_status:
-        questionary.print("❌ Create an event before calculating statistics.", style="fg:red")
-        return
-    try:
-        x_axis = int(questionary.text("Number of quantile intervals: ", style=config).ask())
-        if x_axis < 1:
-            raise ValueError
-    except ValueError:
-        questionary.print("❌ Enter a positive integer.", style="fg:red")
-        return
-
-    while True:
-        display_parameters(existing_parameters, color=indications_color)
-        parameter = questionary.autocomplete("Select a parameter:", choices=existing_parameters, style=config).ask()
-        if parameter not in existing_parameters:
-            questionary.print("❌ Select a parameter from the list.", style="fg:red")      
-        else:
-            break
-
-    while True:
-        status = questionary.autocomplete("Select a status:", choices=existing_status, style=config).ask()
-        if status not in existing_status:
-            questionary.print("❌ Select a status from the list.", style="fg:red")
-        else:   
-            break
-
-
-    if rep == "Classic chart":
-        sm.stat_onevar(cursor, status, parameter, int(x_axis))
-
-    else:
-        display_parameters(existing_parameters, color=indications_color)
-        second_parameter = questionary.autocomplete("Select a second parameter:", choices=existing_parameters, style=config).ask()
-        if second_parameter not in existing_parameters:
-            questionary.print("❌ Select a parameter from the list.", style="fg:red")
-            return
-        sm.stat_twovar(cursor, status, parameter, second_parameter, int(x_axis))
-        
-def calculate_event(event_dict, pointer, active_database, err_color, config, indications_color):
-
-    cursor = active_database.cursor
-
-    print(""*80, end="\r")
-    print("🎉 Calculate Events")
-    print("")
-
-
-    cursor.execute("""PRAGMA table_info(candles)""")
-    existing_parameters = [row[1] for row in cursor.fetchall()]
-
-# EVENT SELECTION
-
-    while True :
-        display_parameters(event_list, indications_color)
-        event_list = list(event_dict.keys())
-        name = questionary.select("Select an event:", choices=event_list, pointer=pointer, style=config).ask()
-
-        if name not in event_list:
-            questionary.print("❌ Select an event from the list.", style=err_color)
-        else:
-            break  
-
-    event = event_dict[name]
-    event_function = event[0]
-
-
-
-# CUSTOM EVENTS
-
-    if event[3] == "custom":
-
-        parameters = []
-        for i in range(event[1]):
-            while True:
-                parameter = questionary.text(f"{event[2][i][0]}", style=config).ask()
-
-                if event[2][i][1](parameter, parameter_list=existing_parameters) is True:
-                    parameters.append(parameter)
-                    break
-
-        while True:
-            res = questionary.select("Append selected parameters to the event name ?", ["No", "Append seleccted parameters to the event name"], pointer=pointer, style=config).ask()
-            after_name = None
-
-            if res == "Append seleccted parameters to the event name":
-                after_name = ""
-                for i in range(len(parameters)):
-                    after_name += f"_{parameters[i]}"
-
-            if after_name != None:
-                name += after_name
-
-            questionary.print(f"Event name: {name}")
-
-            if column_exists(cursor, "status", name) is True:
-                questionary.print("This event already exists.")
-                res = questionary.select("Do you wanna choose another name for this event ? If you select 'No', the existing event will be replaced.", 
-                                        choices=["Yes", "No"], 
-                                        pointer=pointer, 
-                                        style=config).ask()
-
-                if res == "No":
-                    break 
-
-            else: 
-                break
-
-        event_function(cursor, parameters, name)
-        cursor.connection.commit()
-
-        questionary.print("Event calculated.")
-
-
-# GENERAL APPLICATION
     
-    elif event[3] == "general_app":
-
-# WINDOW SELECTION
-        while True :
-            while True:
-                window = questionary.text("Window size (type 'ALL' for all data):", style=config).ask()
-
-                if str(window).upper() == "ALL":
-                    window = "ALL"
-                    break
-
-                else:
-                    try:
-                        window = int(window)
-                        break
-
-                    except ValueError:
-                        print(""*80, end="\r")
-                        print("")
-                        questionary.print("❌ You must enter an integer greater than 0", style=err_color)
-
-            if type(window) is not str and window <= 0:
-                print(""*80, end="\r")
-                print("")
-                questionary.print("❌ You must enter an integer greater than 0", style=err_color)
-
-            else:
-                break
-
-
-
-        parameters = []
-
-        cursor.execute("""PRAGMA table_info(candles)""")
-        existing_parameters = [row[1] for row in cursor.fetchall()].remove("open_time")
-
-    # PARAMETERS SELECTION
-
-        display_parameters(existing_parameters, color=indications_color)
-
-        if type(event[-1]) is list:
-            print("")
-            questionary.print(f"Recommended parameters: {event[-1]}", style=indications_color)
-
-        for i in range(event[1]):
-
-            while True:
-                questionary.print(f"Existing parameters: {existing_parameters}")
-                parameter = questionary.autocomplete(f"Select parameter {i + 1}:", choices=existing_parameters, style=config).ask()
-                if parameter not in existing_parameters:
-                    questionary.print("❌ Select a parameter from the list.", style=err_color)
-                else:
-                    break
-            parameters.append(parameter)
-
-        questionary.print(f"Selected parameters: {parameters}", style="fg:lightblue")
-        
-    # NAME
-        while True:
-    
-            res = questionary.select("Append selected parameters to the event name ?", ["No", "Yes"], pointer=pointer, style=config).ask()
-
-            after_name = None
-
-            if res == "Yes":
-                after_name = ""
-                for i in range(len(parameters)):
-                    after_name += f"_{parameters[i]}"
-
-            
-            if after_name != None:
-                name += after_name
-
-
-            if window == "ALL":
-                nb_open_times = cursor.execute("SELECT COUNT(*) FROM candles").fetchone()[0]
-                window = nb_open_times
-
-            else:
-                name += f"_{window}"
-
-
-
-            questionary.print(f"Event name: {name}")
-
-            if column_exists(cursor, "status", name) is True:
-                questionary.print("This event already exists.")
-                res = questionary.select("Do you wanna choose another name for this event ? If you select 'No', the existing event will be replaced.", 
-                                        choices=["Yes", "No"], 
-                                        pointer=pointer, 
-                                        style=config).ask()
-
-                if res == "No":
-                    break 
-
-            else: 
-                break
-
-
-        app.ganeral_event_application(cursor, name, event_function, window, parameters)
-        questionary.print("Event calculated.")
-
-def plot_indic(active_database, err_color, pointer, config, indications_color):
-
-    cursor = active_database.cursor
-
-    print(""*80, end="\r")
-    print("✏️  Plot")
-    print(" ")
-
-    values = []
-    cursor.execute("""PRAGMA table_info(candles)""")
-    existing_values = [row[1] for row in cursor.fetchall()]
-    existing_values.remove("open_time")
-
-    display_parameters(existing_values, color=indications_color)
-
-    while True:
-        choice = questionary.autocomplete("Select an indicator to plot:", 
-                                          choices=existing_values, style=config
-                                          ).ask()
-        if not choice in existing_values:
-            questionary.print("❌ Select an indicator from the list.", 
-                              style=err_color)
-        else:
-            values.append(choice)
-            rep = questionary.select("Plot another indicator?", 
-                                     ["Yes", "No"],
-                                     pointer=pointer, style=config).ask()
-            if rep == "No":
-                questionary.print(f"Indicators to plot: {values}", style="fg:lightblue")
-                break
-
-   
-    rep = questionary.select("Plot a status?", choices=["Yes", "No"], pointer=pointer, style=config).ask()
-
-    if rep == "Yes":
-        cursor.execute("""PRAGMA table_info(status)""")
-        existing_status = [r[1] for r in cursor.fetchall()]
-
-        existing_status.remove("open_time")
-
-        display_parameters(existing_status, color=indications_color)
-
-        if not existing_status:
-            questionary.print("No status is available yet.", style=err_color)
-            status = None
-        else:
-            while True:
-                status = questionary.autocomplete("Select a status: ", choices=existing_status, style=config).ask()
-
-
-                if status not in existing_status:
-                    questionary.print("❌ Select a status from the list.", style=err_color)
-
-                else:
-                    break
-
-    else:
-        status = None
-
-    
-    questionary.print("Plotting… (close the graph window to continue)", style="fg:lightblue")
-
-    gp.plot(cursor, values, status)
-
-def delete_col(active_database, history, pointer, config, err_color, indications_color):
-
-    cursor = active_database.cursor
-    symbol = active_database.symbol
-    timeframe = active_database.timeframe
-    
-
-    print(""*80, end="\r")
-    print("🗑️  Delete a Column")
-    print("")
-
-
-    target = questionary.select("What would you like to delete?", ["An indicator", "A status"], pointer=pointer, style=config).ask()
-
-
-    if target == "An indicator":
-
-        cursor.execute("""PRAGMA table_info(candles)""")
-        existing_parameters = [row[1] for row in cursor.fetchall()]
-        existing_parameters.remove("open_time")
-
-
-        if not existing_parameters:
-            questionary.print("No indicator can be deleted.", style="fg:yellow")
-            return
-
-        display_parameters(existing_parameters, indications_color)
-        parameters = questionary.autocomplete("Select an indicator:", choices=existing_parameters, style=config).ask()
-        if parameters in existing_parameters:
-            rep = yes_no(f'Permanently delete "{parameters}"?', pointer, config)
-
-            if rep == "Yes":
-                cursor.execute(f"""
-                    ALTER TABLE candles
-                    DROP COLUMN {_quote_identifier(parameters)}""")
-                history.append(f"{parameters} deleted in {symbol} {timeframe}.")
-
-
-    if target == "A status":
-
-        cursor.execute("""PRAGMA table_info(status)""")
-        existing_parameters = [row[1] for row in cursor.fetchall()]
-        existing_parameters.remove("open_time")
-            
-        if not existing_parameters:
-            questionary.print("No status can be deleted.", style="fg:yellow")
-            return
-
-        while True:
-
-            display_parameters(existing_parameters, indications_color)
-
-            parameters = questionary.autocomplete("Select a status:", choices=existing_parameters, style=config).ask()
-
-            if parameters not in existing_parameters:
-                questionary.print("❌ Select a status from the list.", style=err_color)
-            else:
-                break
-
-        if parameters in existing_parameters:
-            rep = yes_no(f'Permanently delete "{parameters}"?', pointer, config)
-
-            if rep == "Yes":
-                cursor.execute(f"""
-                    ALTER TABLE status
-                    DROP COLUMN {_quote_identifier(parameters)}""")
-                history.append(f"{parameters} deleted in {symbol} {timeframe}.")
          
 def action_history(history, heading_color="fg:cyan"):
 
@@ -731,96 +372,7 @@ def action_history(history, heading_color="fg:cyan"):
         for i in range(len(history)):
             print(history[i])
 
-def take_look(history, pointer, indicator_dict, active_database, config, indications_color):
-    print(""*80, end="\r")
-    print("👀 Inspect Data")
-    print("")
-
-    cursor = active_database.cursor
-
-    cursor.execute("""PRAGMA table_info(candles)""")
-    indicator_dict = [row[1] for row in cursor.fetchall()]
     
-
-    look = questionary.select("What would you like to inspect?", ["Indicators", "Status", "Available functions"], pointer=pointer, style=config).ask()
-    
-    if look == "Indicators":
-        copy = questionary.select("Indicators:", choices=indicator_dict, pointer=pointer, style=config).ask()
-        nb = cursor.execute(f"""
-                                SELECT COUNT(DISTINCT {copy})
-                                FROM candles
-                                WHERE {copy} IS NOT NULL""").fetchone()[0]
-
-        rows = cursor.execute(f"""
-                                SELECT {copy}
-                                FROM candles
-                                ORDER BY open_time
-            """).fetchall()
-
-        last_values = [r[0] for r in rows][-12:]
-
-        start_time = cursor.execute(f"""
-                                SELECT open_time
-                                FROM candles
-                                WHERE {copy} IS NOT NULL
-                                ORDER BY open_time ASC 
-                                LIMIT 1""").fetchone()[0]
-
-                                
-        end_time = cursor.execute(f"""
-                                SELECT open_time
-                                FROM candles
-                                WHERE {copy} IS NOT NULL
-                                ORDER BY open_time DESC
-                                LIMIT 1""").fetchone()[0]
-
-        start_timestamp = start_time/1000
-        end_timestamp = end_time/1000
-
-        start_date = datetime.fromtimestamp(start_timestamp)
-        end_date = datetime.fromtimestamp(end_timestamp)
-
-        questionary.print(f"Calculated over {nb} candles", style="fg:blue")
-        questionary.print(f"From the {start_date} "\
-                          f"to the {end_date}.")
-        questionary.print("Last values:", style="fg:blue")
-
-        display_parameters(last_values, indications_color)
-
-
-    if look == "Available functions":
-        copy = questionary.select("Available indicators:", choices=indicator_dict, pointer=pointer, style=config).ask()
-
-
-    if look == "Status":
-
-        cursor.execute("PRAGMA table_info(status)")
-        status_dict = indicator_dict = [row[1] for row in cursor.fetchall()]
-
-        status_dict.remove("open_time")
-
-        copy = questionary.select("Status:", choices=status_dict, pointer=pointer, style=config).ask()
-        nb = cursor.execute(f"""
-                            SELECT COUNT(DISTINCT {copy})
-                            FROM status
-                            WHERE {copy} IS NOT NULL""").fetchone()[0]
-        
-        rows = cursor.execute(f"""
-                            SELECT {copy}
-                            FROM status
-                            ORDER BY open_time
-                    """).fetchall()
-        
-        last_values = [r[0] for r in rows][-8:]
-        
-        questionary.print(f"Calculated over {nb} candles", style="fg:blue")
-        questionary.print("Last values:", style="fg:blue")
-        
-
-
-    history.append(f"Inspected {copy}.")
-    return None
-
 def settings(pointer, logo_color, questions_color, answers_color, err_color, active_color, config, indications_color, heading_color):
     color_list = [
             "black",
@@ -894,79 +446,17 @@ def settings(pointer, logo_color, questions_color, answers_color, err_color, act
 
 
 
-
-
-
-def indicator_selection(indicator_list, err_color, config):
-    while True : 
-        name = questionary.autocomplete("Select an indicator: ", choices=indicator_list, style=config).ask()
-
-        if name == "":
-            print(""*80, end="\r")
-            print("")
-            questionary.print("❌ Select an indicator.", style=err_color)
-
-        elif name in indicator_list:
-            break
-
-        else: 
-            print(""*80, end="\r")
-            print("")
-            questionary.print("❌ This function does not exist. Select a function from the list", style=err_color)
-
-    return name
-
-def parameters_genapp(nb_para, existing_parameters, config, err_color):
-
-    parameters = []
-
-    for i in range(nb_para):
-
-        while True:
-
-            parameter = questionary.autocomplete(f"Select parameter {i + 1}:", choices=existing_parameters, style=config).ask()
-            
-            if parameter not in existing_parameters:
-                questionary.print("❌ Select a parameter from the list.", style=err_color)
-            else:
-                break
-        parameters.append(parameter)
-
-    return parameters
-
-def parameters_custom_indic(nb_parameters: int, 
-                            recommended_para: list, 
-                            prompt: list, 
-                            existing_parameters: list,
-                            prompt_verification, 
-                            config, 
-                            indications_color) -> list: 
-
-    parameters = []
-
-    nb = nb_parameters           # nb of parameters 
-    rp = recommended_para        # recommended paramters
-
-    for i in range(nb):
-        while True:
-            parameter = questionary.text(f"{prompt[i]}", style=config).ask()
-
-            if prompt_verification(parameter, parameter_list=existing_parameters) is True:
-                parameters.append(parameter)
-                break
-
-    questionary.print(f"Selected parameters: {parameters}", style=indications_color)
-
-    return parameters
-
-def window_selection(active_database: MarketLabDataBase, root_name, config, err_color):
+def window_selection(active_database: MarketLabDataBase, config, err_color, root_name):
     x = active_database.get_open_times()
     x = len(x)
 
     while True:
 
-        window = questionary.text("Window size:", style=config).ask()
-        validation, err = validate_is_int(window)
+        window = questionary.text("Window size (enter 'ALL' to choose a window size equal to the number of data):", style=config).ask()
+        if window == "ALL":
+            window = (x)
+
+        validation, err = validate_window(window)
         if validation is True:
             break
 
@@ -989,7 +479,7 @@ def redefine_name(active_database, name, config, err_color):
             while True:
                 name = questionary.text(f"Redefine {name} (actual: {name})", default=name, style=config)
                 if og_name == name:
-                    questionary.print(f"❌ Tou must choose another name (actual name: {name})", style=err_color)
+                    questionary.print(f"❌ You must choose another name (actual name: {name})", style=err_color)
                     continue
 
                 validation, err = validate_name(active_database=active_database, name=name, tabme="candles")
@@ -1005,9 +495,186 @@ def redefine_name(active_database, name, config, err_color):
         else:
             return False, None
 
+
+# DOWNLOAD DATA
+
+def select_start_date(active_database:MarketLabDataBase, config):
+
+    while True:
+        start = questionary.form(year=questionary.text("Year: ", style=config),
+                                month=questionary.text("Month: ", style=config),
+                                day=questionary.text("Day: ", style=config)).ask()
+
+        if start["year"].upper() == "LAST":
+            start_timestamp = active_database.get_start_timestamp() 
+            return int(start_timestamp * 1000)
+
+        else: 
+            validation, err = validate_date(start)
+
+            if validation is False:
+                questionary.print(f"{err}")
+            
+            else:
+                break
+
+def select_end_date(active_database: MarketLabDataBase, start_date, config, err_color):
+
+    while True:
+        start = questionary.form(year=questionary.text("Year: ", style=config),
+                                month=questionary.text("Month: ", style=config),
+                                day=questionary.text("Day: ", style=config)).ask()
+
+        if start["year"].upper() == "TODAY":
+            end_timestamp = active_database.get_last_timestamp() 
+            return int(end_timestamp*1000)
+
+        else: 
+            validation, err = validate_date(start)
+
+            if validation is False:
+                questionary.print(f"{err}")
+        
+            elif err > start_date:
+                start_date = start_date / 1000
+                questionary.print(f"❌ You must choose a date after the {datetime.fromtimestamp(start_date)}", style=err_color)
+            
+            else:
+                return int(err)
+
+def download_data(active_database: MarketLabDataBase, history, config, pointer, indications_color, err_color):
+
+    display_title("💾 Download Data")
+
+    symbol = active_database.get_symbol()
+    timeframe = active_database.get_timeframe()
+
+    res = questionary.select(f"Do you want to download all the history of {symbol} {timeframe} ?", 
+                             choices=["Select a precise date", "Download all the history"], 
+                             style=config, pointer=pointer).ask()
+
+    if res == "Select a precise date":
+        questionary.print("Define a start date (enter 'LAST' for select the last date): ")
+        start_timestamp = select_start_date(active_database=active_database, 
+                                            config=config)
+
+        questionary.print("Select an end date (enter 'TODAY' for select the today date): ", )
+        end_timestamp = select_end_date(active_database=active_database, 
+                                        start_date=start_timestamp, 
+                                        config=config,
+                                        err_color=err_color)
+
+    else:
+        start_timestamp = datetime.datetime(2017, 8, 17)
+        start_timestamp = start_timestamp.timestamp() * 1000
+
+        end_timestamp = datetime.datetime.today()
+        end_timestamp = end_timestamp.timestamp() * 1000
+        end_timestamp = int(end_timestamp)
+
+    extraction_binance(active_database=active_database,
+                        start_timestamp=start_timestamp, 
+                        end_timestamp=end_timestamp)
+
+    active_database.database_commit()
+    
+    questionary.print("Data downloaded.", style=indications_color)
+    
+    history.append(f"{active_database.get_symbol()} {active_database.get_timeframe()} Downloaded ") 
+
+
+# CALCULATE INDICATOR
+
+def indicator_selection(indicator_list, err_color, config):
+    while True : 
+        name = questionary.autocomplete("Select an indicator: ", choices=indicator_list, style=config).ask()
+
+        if name == "":
+            print(""*80, end="\r")
+            print("")
+            questionary.print("❌ Select an indicator.", style=err_color)
+
+        elif name in indicator_list:
+            break
+
+        else: 
+            print(""*80, end="\r")
+            print("")
+            questionary.print("❌ This function does not exist. Select a function from the list", style=err_color)
+
+    return name
+
+def indicator_parameters_genapp(nb_para, existing_parameters, prompt: list, config, err_color):
+
+    parameters = []
+
+    for i in range(nb_para):
+
+        while True:
+            parameter = questionary.autocomplete(f"{prompt[i]}", choices=existing_parameters, style=config).ask()
+            
+            if parameter not in existing_parameters:
+                questionary.print("❌ Select a parameter from the list.", style=err_color)
+            else:
+                break
+        parameters.append(parameter)
+
+    return parameters
+
+def indicator_parameters_custom_indic(nb_parameters: int, 
+                            recommended_para: list, 
+                            prompt: list, 
+                            existing_parameters: list,
+                            prompt_verification, 
+                            config, 
+                            indications_color) -> list: 
+
+    parameters = []
+
+    nb = nb_parameters           # nb of parameters 
+    rp = recommended_para        # recommended paramters
+
+    for i in range(nb):
+        while True:
+            parameter = questionary.text(f"{prompt[i]}", style=config).ask()
+
+            if prompt_verification[i](parameter, parameter_list=existing_parameters) is True:
+                parameters.append(parameter)
+                break
+
+    questionary.print(f"Selected parameters: {parameters}", style=indications_color)
+
+    return parameters
+
+def name_series(active_database, root_name, window_series, err_color, config):
+    names = defining_name_series(active_database=active_database,
+                                root_name=root_name,
+                                window_series=window_series)
+
+    validations = [r[1] for r in names]
+    errs = [r[2] for r in names]
+    names = [r[0] for r in names]
+
+    names_list =[]
+
+    for i in names:
+        if validations[i] is True:
+            names_list.append((names[i], validations[i]))
+        else:
+            questionary.print(f"{errs}", style=err_color)
+            res, name = redefine_name(active_database=active_database, name=names[i], config=config, err_color=err_color)
+
+            if name is not None:
+                names_list.append((names[i], True))
+            else: 
+                names_list.append((None, False))
+    return names
+
 def calculate_indic(active_database: MarketLabDataBase, 
                     ressources: MarketLabRessources, 
                     history, pointer, config, err_color, indications_color):
+
+    display_title("📊 Calculate Statistics", style="fg:blue")
 
     symbol              = active_database.get_symbol()
     timeframe           = active_database.get_timeframe()
@@ -1018,8 +685,6 @@ def calculate_indic(active_database: MarketLabDataBase,
     indicator_dict = ressources.get_indicator_dict()
     indicator_list = indicator_list.keys()
     indicator_list = indicator_dict.remove("open_time")
-
-    display_title()
 
 # INDICATOR SELECTION  ------------------
 
@@ -1035,6 +700,7 @@ def calculate_indic(active_database: MarketLabDataBase,
     verifications    = ressources.get_indicator_prompt_verification(name)
     nb_para          = ressources.get_indicator_nb_parameters(name)
     f                = ressources.get_indicator_function(name)
+    fp               = ressources.get_indicator_forced_parameters(name)
 
 # PARAMETERS SELECTION  --------
 
@@ -1042,14 +708,15 @@ def calculate_indic(active_database: MarketLabDataBase,
 
     # GENERAL APP --------------
     if function_type == "general_app":
-        parameters = parameters_genapp(nb_para=nb_para, 
+        parameters = indicator_parameters_genapp(nb_para=nb_para, 
                                        existing_parameters=existing_parameters, 
                                        config=config, 
-                                       err_color=err_color)
+                                       err_color=err_color,
+                                       prompt=prompt)
         
     # CUSTOM -------------------
     elif function_type == "custom":
-        parameters = parameters_custom_indic(nb_parameters=nb_para, 
+        parameters = indicator_parameters_custom_indic(nb_parameters=nb_para, 
                                              recommended_para=recommended_para, 
                                              prompt=prompt, 
                                              existing_parameters=existing_parameters,
@@ -1125,6 +792,25 @@ def calculate_indic(active_database: MarketLabDataBase,
             series = window_series(err_color=err_color, config=config)
             root_name = name
 
+            name_series_ = name_series(active_database=active_database, 
+                                        root_name=root_name, 
+                                        window_series=window_series, 
+                                        err_color=err_color, 
+                                        config=config)
+
+            compute_series(cursor=cursor, 
+                        root_name=root_name, 
+                        function_type=function_type,
+                        indicator_function=f,
+                        window_series=series, 
+                        data=parameters, 
+                        indications_color=indications_color, 
+                        err_color=err_color,
+                        pointer=pointer,
+                        config=config,
+                        index=index_serie_on_para, 
+                        last_timestamp=1)
+
         # CUSTOM ----------------------
 
         else:
@@ -1157,6 +843,486 @@ def calculate_indic(active_database: MarketLabDataBase,
 
     conn.commit()
     history.append(f"Serie {root_name} {window_series} {parameters} Calculated on {symbol} {timeframe}")
+
+
+# CALCULATE EVENT
+
+def event_selection(event_list, err_color, config):
+    while True : 
+        name = questionary.autocomplete("Select an event: ", choices=event_list, style=config).ask()
+
+        if name == "":
+            print(""*80, end="\r")
+            print("")
+            questionary.print("❌ Select an event.", style=err_color)
+
+        elif name in event_list:
+            break
+
+        else: 
+            print(""*80, end="\r")
+            print("")
+            questionary.print("❌ This event does not exist. Select an event from the list", style=err_color)
+
+    return name
+
+def event_parameters_genapp(nb_para: int, existing_parameters: list, config, err_color):
+    parameters = []
+    for i in range(nb_para):
+        while True:
+            parameter = questionary.autocomplete(f"{prompt[i]}", choices=existing_parameters, style=config).ask()
+            
+            if parameter not in existing_parameters:
+                questionary.print("❌ Select a parameter from the list.", style=err_color)
+            else:
+                break
+        parameters.append(parameter)
+
+    return parameters
+
+def event_paramters_custom(prompt: list, prompt_verification:list, nb_para: int, config, existing_para: list):
+    parameters = []
+    for i in range(nb_para):
+        while True:
+            parameter = questionary.text(f"{prompt[i]}", style=config).ask()
+            if prompt_verification[i](parameter, existing_para) is True:
+                parameters.append(parameter)
+                break
+
+def calculate_event(active_database: MarketLabDataBase, 
+                    ressources: MarketLabRessources, 
+                    err_color, config, indications_color):
+
+    display_title("🎉 Calculate Events", style="fg:blue")
+
+    cursor              = active_database.cursor
+    existing_parameters = active_database.get_columns("candles").remove("open_time")
+
+    event_dict = ressources.get_event_dict()
+    event_list = event_dict.keys()
+    event_list = event_list.remove("open_time")
+
+    
+# EVENT SELECTION
+
+    root_name = event_selection(event_list=event_list, err_color=err_color, config=config)
+
+    function_type       = ressources.get_event_type(root_name)
+    nb_parameters       = ressources.get_event_nb_parameters(root_name)
+    event_prompt        = ressources.get_event_prompt(root_name)
+    prompt_verification = ressources.get_event_prompt_verification(root_name)
+    f                   = ressources.get_event_function(root_name)
+
+# CUSTOM EVENTS
+
+    if function_type == "custom":
+
+        parameters = []
+        for i in range(nb_parameters):
+            while True:
+                parameter = questionary.text(f"{event_prompt[i]}", style=config).ask()
+
+                if prompt_verification[i](parameter, parameter_list=existing_parameters) is True:
+                    parameters.append(parameter)
+                    break
+
+
+        after_name = questionary.select("Do you want append selected parameters to the indicator name?", 
+                                        choices=["Append selected parameters to the indicator name",
+                                                "Do not append selected parameters to the indicator name"],
+                                                style=config).ask()
+        if after_name == "Append selected parameters to the indicator name":
+            for i in range(len(parameters)):
+                root_name += "_"+str(parameters[i])
+
+        validation, root_name = redefine_name(active_database=active_database, 
+                        name=root_name, 
+                        config=config, 
+                        err_color=err_color)
+
+        questionary.print(f"Event name: {root_name}")
+
+        if root_name: 
+
+            f(cursor, parameters, root_name)
+            cursor.connection.commit()
+
+            questionary.print("Event calculated.")
+        else: 
+            return
+
+
+# GENERAL APPLICATION
+    
+    elif function_type == "general_app":
+
+    # PARAMETERS SELECTION
+        display_parameters(existing_parameters, color=indications_color)
+
+        parameters = event_parameters_genapp(nb_para=nb_parameters, 
+                                             existing_parameters=existing_parameters, 
+                                             config=config, 
+                                             err_color=err_color)
+
+        questionary.print(f"Selected parameters: {parameters}", style="fg:lightblue")
+        
+    # NAME
+        after_name = questionary.select("Do you want append selected parameters to the indicator name?", 
+                                        choices=["Append selected parameters to the indicator name",
+                                                "Do not append selected parameters to the indicator name"],
+                                                style=config).ask()
+        if after_name == "Append selected parameters to the indicator name":
+            for i in range(len(parameters)):
+                root_name += "_"+str(parameters[i])
+
+# WINDOW SELECTION
+
+        window, root_name = window_event_selection(active_database=active_database, config=config, err_color=err_color, root_name=root_name)
+
+        validation, err = validate_name(active_database=active_database, name=root_name, table="candles")
+        if validation is False:
+            questionary.print(f"{err}", style=err_color)
+            validation, root_name = redefine_name(active_database=active_database, 
+                            name=root_name, 
+                            config=config, 
+                            err_color=err_color)
+        if root_name:
+            ganeral_event_application(active_database=active_database, 
+                                      name=root_name, 
+                                      function=f, 
+                                      window=window, 
+                                      parameters=parameters)
+            
+            questionary.print("Event calculated.")
+
+        else:
+            return
+
+
+# CALCULATE STATISTICS
+
+def number_of_quantiles_interval(nb_of_candles, config, err_color):
+
+    while True:
+        x_axis = int(questionary.text("Number of quantile intervals: ", style=config).ask())
+        validation, err = validate_quantile(x=nb_of_candles, w=x_axis)
+
+        if validation is True:
+            break
+        else:
+            questionary.print(f"{err}", style=err_color)
+
+    return x_axis
+
+def select_parameter(existing_para, config, err_color, index):
+    while True:
+        if index == 1:
+            parameter = questionary.autocomplete("Select a first parameter: ", choices=existing_para, style=config).ask()
+        if index == 2:
+            parameter = questionary.autocomplete("Select a first parameter: ", choices=existing_para, style=config).ask()
+        if parameter not in existing_para:
+            questionary.print("❌ Select a parameter from the list.", style=err_color)      
+        else:
+            break
+    
+    return parameter
+
+def select_status(existing_status, config, err_color):
+    while True:
+        status = questionary.autocomplete("Select a status:", choices=existing_status, style=config).ask()
+        if status not in existing_status:
+            questionary.print("❌ Select a status from the list.", style=err_color)
+        else:   
+            break
+    return status
+    
+def calculate_stats(active_database: MarketLabDataBase, pointer, config, indications_color, err_color):
+
+    display_title("📊 Calculate Statistics", style="fg:blue")
+
+    existing_parameters = active_database.get_columns("candles")
+    existing_parameters = existing_parameters.remove("open_time")
+
+    existing_status = active_database.get_columns("status")
+    existing_status = existing_status.remove("open_time")
+
+    nb_of_candles = len(active_database.get_open_times())
+
+    rep = questionary.select("Choose a chart type: ", choices=["Classic chart", "Heat map"], pointer=pointer, style=config).ask()
+
+    if not existing_status:
+        questionary.print("❌ Create an event before calculating statistics.", style="fg:red")
+        return
+
+    
+    if rep == "classic_chart":
+        x_axis = number_of_quantiles_interval(nb_of_candles, config, err_color)
+        display_parameters(existing_parameters, color=indications_color)
+        parameter = select_parameter(existing_parameters, config, err_color)
+
+        display_parameters(existing_status, color=indications_color)
+        status = select_status(existing_status)
+
+        stat_onevar(active_database=active_database, 
+                    status=status, 
+                    data=parameter, 
+                    inter=x_axis)
+        return 
+    
+    else:
+        x_axis = number_of_quantiles_interval(nb_of_candles, config, err_color)
+        y_axis = number_of_quantiles_interval(nb_of_candles, config, err_color)  
+
+        display_parameters(existing_parameters, color=indications_color)
+        parameter_1 = select_parameter(existing_parameters, config, err_color, 1)
+        parameter_2 = select_parameter(existing_parameters, config, err_color, 2)
+
+        display_parameters(existing_status, color=indications_color)
+        status = select_status(existing_status)
+
+        stat_twovar(active_database=active_database, 
+                    status=status, 
+                    data_1=parameter_1, 
+                    data_2=parameter_2, 
+                    inter_1=x_axis, 
+                    inter_2=y_axis)
+        return 
+
+
+# PLOT
+
+def select_indicator(calculated_indicator, config, err_color, pointer, indications_color) -> list:
+    values = []
+    while True:
+        choice = questionary.autocomplete("Select an indicator to plot:", 
+                                          choices=calculated_indicator, style=config
+                                          ).ask()
+        if not choice in calculated_indicator:
+            questionary.print("❌ Select an indicator from the list.", 
+                              style=err_color)
+        else:
+            values.append(choice)
+            rep = questionary.select("Do you want to plot another indicator?", 
+                                     ["Plot another indicator", "No"],
+                                     pointer=pointer, style=config).ask()
+            if rep == "No":
+                questionary.print(f"Indicators to plot: {values}", style=indications_color)
+                break
+    return values
+
+def select_status(existing_status, config, err_color):
+    while True:
+        status = questionary.autocomplete("Select a status: ", choices=existing_status, style=config).ask()
+        
+        if status not in existing_status:
+            questionary.print("❌ Select a status from the list.", style=err_color)
+        else:
+            break
+    return status
+
+def plot_indic(active_database: MarketLabDataBase, err_color, pointer, config, indications_color):
+
+    display_title("✏️  Plot", style="fg:blue")
+
+    cursor = active_database.cursor
+    existing_values = active_database.get_columns("candles").remove("open_time")
+    existing_status = active_database.get_columns("status").remove("open_time")
+    
+    display_parameters(existing_values, color=indications_color)
+
+    values = select_indicator(calculated_indicator=existing_values, 
+                              config=config, 
+                              err_color=err_color, 
+                              pointer=pointer, 
+                              indications_color=indications_color)
+
+   
+    rep = questionary.select("Do you want to plot a status?", choices=["Plot a satuts", "No"], pointer=pointer, style=config).ask()
+
+    if rep == "Yes":
+        display_parameters(existing_status, color=indications_color)
+
+        if not existing_status:
+            questionary.print("No status is available yet.", style=err_color)
+            status = None
+        else:
+            status = select_status(existing_status, config, err_color)
+    else:
+        status = None
+
+    
+    questionary.print("Plotting… (close the graph window to continue)", style=indications_color)
+
+    plot(cursor, values, status)
+
+
+# SETTING
+
+    # DELETE COLUMN
+def delete_col(active_database: MarketLabDataBase, history, pointer, config, err_color, indications_color):
+
+    display_title("🗑️  Delete a Column", "fg:blue")
+
+    symbol = active_database.get_symbol()
+    timeframe = active_database.get_timeframe()
+
+    target = questionary.select("What would you like to delete?", ["An indicator", "A status"], pointer=pointer, style=config).ask()
+
+    if target == "An indicator":
+        existing_parameters = active_database.get_columns("candles").remove("open_time")
+        if not existing_parameters:
+            questionary.print("No indicator can be deleted.", style="fg:yellow")
+            return history
+
+        while True:
+            display_parameters(existing_parameters, indications_color)
+            parameters = questionary.autocomplete("Select an indicator:", choices=existing_parameters, style=config).ask()
+
+            if parameters not in existing_parameters:
+                questionary.print("❌ Select a status from the list.", style=err_color)
+            else:
+                break
+
+            
+        rep = yes_no(f'Permanently delete "{parameters}"?', pointer, config)
+
+        if rep == "Yes":
+            active_database.drop_column(parameters)
+            history.append(f"{parameters} deleted in {symbol} {timeframe}.")
+
+
+    if target == "A status":
+        existing_parameters = active_database.get_columns("status").remove("open_time")
+        if not existing_parameters:
+            questionary.print("No status can be deleted.", style="fg:yellow")
+            return history
+
+        while True:
+
+            display_parameters(existing_parameters, indications_color)
+            parameters = questionary.autocomplete("Select a status:", choices=existing_parameters, style=config).ask()
+
+            if parameters not in existing_parameters:
+                questionary.print("❌ Select a status from the list.", style=err_color)
+            else:
+                break
+
+        if parameters in existing_parameters:
+            rep = yes_no(f'Permanently delete "{parameters}"?', pointer, config)
+
+            if rep == "Yes":
+                active_database.drop_column(parameters, "status")
+                history.append(f"{parameters} deleted in {symbol} {timeframe}.")
+
+    return history
+
+
+# TAKE LOOK 
+
+def take_look(active_database: MarketLabDataBase, ressources: MarketLabRessources,config, indications_color, pointer, err_color):
+    display_title("👀 Inspect Data", "fg:blue")
+
+    cursor = active_database.cursor
+    existing_para
+
+    indicator_dict = ressources.get_indicator_dict()
+
+    look = questionary.select("What would you like to inspect?", ["Indicators", "Status", "Available indicators functions", "Available events functions"], pointer=pointer, style=config).ask()
+    
+    if look == "Indicators":
+        existing_para = active_database.get_columns("candles").remove("open_time")
+
+        copy = questionary.select("Indicators:", choices=indicator_dict, pointer=pointer, style=config).ask()
+        nb = active_database.count_disctinc("candles", copy)    
+
+        rows = active_database.get_data("candles", copy)
+        last_values = rows[-12:]
+
+        start_time = active_database.get_first_timestamp("candles", copy)
+        end_time = active_database.get_last_timestamp("candles", copy)     
+
+        start_timestamp = start_time/1000
+        end_timestamp = end_time/1000
+
+        start_date = datetime.fromtimestamp(start_timestamp)
+        end_date = datetime.fromtimestamp(end_timestamp)
+
+        questionary.print(f"Calculated over {nb} candles", style=indications_color)
+        questionary.print(f"From the {start_date} "\
+                          f"to the {end_date}.")
+        questionary.print("Last values:", style=indications_color)
+
+        display_parameters(last_values, indications_color)
+
+
+    if look == "Available indicators functions":
+
+        function_list = ressources.get_indicator_dict().keys()
+        display_parameters(function_list, indications_color)
+        while True:
+            copy = questionary.autocomplete("Select an indicator function:", choices=function_list, pointer=pointer, style=config).ask()
+            validation, err = validate_parameter(function_list, copy, name="a indicator function")
+            if validation is False:
+                questionary.print(f"{err}", style=err_color)
+            else: 
+                break
+
+        f = ressources.get_indicator_function(copy).__name__
+        nb = ressources.get_indicator_nb_parameters(copy)
+        r = ressources.get_event_recommended_parameters(copy)
+        prompt = ressources.get_indicator_prompt(copy)
+
+        questionary.print(f"Function: {f}", style=indications_color)
+        questionary.print(f"Number of parameters: {nb}", style=indications_color)
+        questionary.print(f"Recommended papameters: {r}", style=indications_color)
+        questionary.print(f"Prompt: {prompt}", style=indications_color)
+
+    if look == "Available events functions":
+
+        function_list = ressources.get_event_dict().keys()
+        display_parameters(function_list, indications_color)
+        while True:
+            copy = questionary.autocomplete("Select an event function: ", choices=function_list, pointer=pointer, style=config).ask()
+            validation, err = validate_parameter(function_list, copy, name="an event function")
+            if validation is False:
+                questionary.print(f"{err}", style=err_color)
+            else: 
+                break
+
+        f = ressources.get_indicator_function(copy).__name__
+        nb = ressources.get_indicator_nb_parameters(copy)
+        r = ressources.get_event_recommended_parameters(copy)
+        prompt = ressources.get_indicator_prompt(copy)
+
+        questionary.print(f"Function: {f}", style=indications_color)
+        questionary.print(f"Number of parameters: {nb}", style=indications_color)
+        questionary.print(f"Recommended papameters: {r}", style=indications_color)
+        questionary.print(f"Prompt: {prompt}", style=indications_color)
+
+    if look == "Status":
+
+        status_dict = active_database.get_columns("sataus").remove("open_time")
+
+        copy = questionary.select("Status:", choices=status_dict, pointer=pointer, style=config).ask()
+        nb = active_database.count_disctinc("status", copy)
+        
+        rows = active_database.get_data("status", copy)
+        
+        last_values = [r[0] for r in rows][-8:]
+
+        start_time = active_database.get_first_timestamp("status", copy)
+        end_time = active_database.get_last_timestamp("status", copy)     
+
+        start_timestamp = start_time/1000
+        end_timestamp = end_time/1000
+
+        start_date = datetime.fromtimestamp(start_timestamp)
+        end_date = datetime.fromtimestamp(end_timestamp)
+        
+        questionary.print(f"Calculated over {nb} candles", style=indications_color)
+        questionary.print("Last values:", style=indications_color)
+        
+    return None
 
 
 

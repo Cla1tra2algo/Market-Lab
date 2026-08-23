@@ -1,16 +1,23 @@
 import math_formula as mf
 import event as ev
-import stat_making as sm
+import stat_service as sm
 import applications as app
 import sqlite3
-import data_extraction as de
+import data_extraction_service as de
 from datetime import *
 import questionary 
 from commands import *
 from questionary import *
-from rich.console import Console
 
-start = datetime(2017, 8, 17)             # limites temporelles de l'exctraction des donnés 
+from indicators_service import *
+
+from validation_of_user_entries import *
+
+
+
+active_database = None
+
+start = datetime.datetime(2017, 8, 17)             # limites temporelles de l'exctraction des donnés 
 timestamp = int(start.timestamp() * 1000)
 pointer = "▶︎"
 logo = """ 
@@ -50,8 +57,9 @@ questionary.print(logo, style=logo_color)
 print("")
 
 
-conn, cursor, symbol, interval, active_database = data_base(pointer, logo, config=style, err_color=err_color)
-conn.commit()
+active_database, ressources = data_base(pointer, logo, config=style, err_color=err_color)
+
+active_database.database_commit()
 
 history = []
 
@@ -75,8 +83,7 @@ while True :
                                 "✏️  Plot",
                                 "📘 History",
                                 "⚙️  Settings",
-                                "👀 Take a "
-                                "Look",
+                                "👀 Take a Look",
                                 "🚪 Exit"], pointer=pointer, style=style).ask()
 
     print(""*80, end="\r")
@@ -84,45 +91,44 @@ while True :
 
     if command == "💾 Download Data":
         while True:
-            run_safely(download_data, cursor, symbol, interval, conn, history, err_color=err_color, config=style, pointer=pointer)
+            run_safely(download_data, active_database, history, config=style, pointer=pointer, err_color=err_color, indications_color=indications_color)
             res = skip(pointer, config=style, action="💾 Download Data")
-            turn_page(logo, symbol, interval, logo_color, active_color=active_file)
+            turn_page(active_database, logo, logo_color, active_color=active_file)
             if res is True:
                 break
 
     if command == "📈 Calculate Indicators":
         while True:
-            run_safely(calculate_indic, indicator_dict=indicator_dict, 
-                            indicator_list=INDICATOR_LIST, 
-                            cursor=cursor, 
-                            history=history, 
-                            symbol=symbol, 
-                            interval=interval, 
+            run_safely(calculate_indic, 
+                            ressources=ressources,
+                            active_database=active_database,
+                            history=history,                            
                             pointer=pointer, 
                             err_color=err_color, 
                             config=style, 
-                            conn=conn,
                             indications_color=indications_color)
             
             res = skip(pointer, config=style, action="📈 Calculate Indicators")
-            turn_page(logo, symbol, interval, logo_color=logo_color, active_color=active_file)
+            turn_page(active_database, logo, logo_color, active_color=active_file)
             if res is True:
                 break
         
     if command == "📊 Calculate Statistics":
 
-        run_safely(calculate_stats, cursor, pointer, config=style, indications_color=indications_color)
+        run_safely(calculate_stats, active_database, pointer, config=style, indications_color=indications_color, err_color=err_color)
 
     if command == "🎉 Calculate Events":
 
-
         while True :
-
-            run_safely(calculate_event, event_dict, pointer, cursor, err_color, style, indications_color=indications_color)
+            run_safely(calculate_event, 
+                       active_database=active_database, 
+                       ressources=ressources, 
+                       err_color=err_color, 
+                       config=style, 
+                       indications_color=indications_color)
 
             res = skip(pointer, config=style, action="🎉 Calculate Events")
-            turn_page(logo, symbol, interval, logo_color, active_color=active_file)
-
+            turn_page(active_database, logo, logo_color, active_color=active_file)
             if res:
                 break
         
@@ -131,9 +137,9 @@ while True :
         while True : 
 
 
-            run_safely(plot_indic, cursor, err_color=err_color, pointer=pointer, config=style, indications_color=indications_color)
+            run_safely(plot_indic, active_database, err_color=err_color, pointer=pointer, config=style, indications_color=indications_color)
             res = skip(pointer, config=style, action="✏️  Plot")
-            turn_page(logo, symbol, interval, logo_color, active_color=active_file)
+            turn_page(active_database, logo, logo_color, active_color=active_file)
             if res is True:
                 break
         
@@ -141,7 +147,7 @@ while True :
         while True:
             action_history(history, heading_color=heading_color)
             res = skip(pointer, config=style, action="📘 History")
-            turn_page(logo, symbol, interval, logo_color=logo_color, active_color=active_file)
+            turn_page(active_database, logo, logo_color, active_color=active_file)
             if res is True:
                 break
 
@@ -169,7 +175,7 @@ while True :
                         ("answer", answers_color),
                     ])
                     res = skip(pointer, style, "🎨 Theme")
-                    turn_page(logo, symbol, interval, logo_color, active_color=active_file)
+                    turn_page(active_database, logo, logo_color, active_color=active_file)
 
                     if res:
                         break
@@ -205,51 +211,49 @@ while True :
                             INDICATOR_LIST = list(indicator_dict.keys())
 
                         res = skip(pointer, config=style, action="🧩 Manage Custom Indicators and Events")
-                        turn_page(logo, symbol, interval, logo_color, active_color=active_file)
-
+                        turn_page(active_database, logo, logo_color, active_color=active_file)
                         if res:
                             break
 
             if res == "🗑️  Delete a Column":
 
                 while True:
-                    run_safely(delete_col, cursor, history, symbol, interval, pointer, config=style, err_color=err_color, indications_color=indications_color)
-                    conn.commit()
+                    run_safely(delete_col, active_database=active_database, history=history, pointer=pointer, config=style, err_color=err_color, indications_color=indications_color)
+                    active_database.database_commit()
                     res = skip(pointer, config=style, action="🗑️  Delete a Column")
-                    turn_page(logo, symbol, interval, logo_color=logo_color, active_color=active_file)
+                    turn_page(active_database, logo, logo_color, active_color=active_file)
                     if res is True:
                         break
 
             if res == "📁 Open or Create a Database":
 
                 while True:
-                    conn.commit()
-                    conn.close()
+                    active_database.database_commit()
+                    active_database.close_database()
 
-                    conn, cursor, symbol, interval = data_base(
+                    active_database, ressources = data_base(
                         pointer, logo, err_color=err_color, config=style
                     )
 
                     res = skip(pointer, config=style, action="📁 Open or Create a Database")
-                    turn_page(logo, symbol, interval, active_color=active_file, logo_color=logo_color)
-
+                    turn_page(active_database, logo, logo_color, active_color=active_file)
                     if res:
                         break
 
 
             echap = skip(pointer, config=style, action="⚙️  Settings")
-            turn_page(logo, symbol, interval, logo_color, active_color=active_file)
+            turn_page(active_database, logo, logo_color, active_color=active_file)
             if echap is True:
                 break
 
     if command == "👀 Take a Look":
         while True:
-            res = take_look(history, pointer, indicator_dict, cursor, config=style, indications_color=indications_color)
+            res = take_look(active_database=active_database, ressources=ressources, config=style, indications_color=indications_color, pointer=pointer, err_color=err_color)
             if res != None:
                 copy = res
 
             echap = skip(pointer, config=style, action="👀 Take a Look")
-            turn_page(logo, symbol, interval, logo_color=logo_color, active_color=active_file)
+            turn_page(active_database, logo, logo_color, active_color=active_file)
             if echap is True:
                 break
 
@@ -257,10 +261,13 @@ while True :
         rep = yes_no("Do you really want to exit Market Lab?", pointer, config=style)
 
         if rep == "Yes":
-            conn.commit()
-            conn.close()
+            active_database.database_commit()
+            active_database.close_database()
             questionary.print("Leaving MARKET LAB", style="fg:red")
             break
 
         else:
             print(""*80, end="\r")
+
+
+
