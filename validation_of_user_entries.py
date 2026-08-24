@@ -1,8 +1,10 @@
-import database
-import questionary
+from database import *
 import re
 import sqlite3
 import datetime
+
+from pathlib import *
+from importlib.util import module_from_spec, spec_from_file_location
 
 def column_exists(cursor, table, column):
     cursor.execute(f"PRAGMA table_info({table})")
@@ -11,7 +13,7 @@ def column_exists(cursor, table, column):
 def validate_identifier(value):
     return isinstance(value, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value) is not None
 
-def validate_name(active_database, name, table):
+def validate_name(active_database: MarketLabDataBase, name, table):
 
     if name in active_database.get_columns(table):
         return False, "❌ This name is already associeted with an indicator"
@@ -48,29 +50,28 @@ def validate_is_marketlab_database(x):
         conn = sqlite3.connect(x)
 
     except sqlite3.DatabaseError:
-        return False, "not .db"
+        return False, "❌ You must choose a file with a .db extension"
 
     cursor = conn.cursor()
     rows = cursor.execute("""SELECT name FROM sqlite_master WHERE type = 'table';""")
     tables = [r[0] for r in rows]
 
     if "database_metadata" in tables:
-        print("test database")
-
         if column_exists(cursor, "database_metadata", "for_marketlab"):
             return True, "good"
         else:
-            False, "no for_marketlab"
+            False, "❌ This database does not contain the right metadata to be used with MarketLab"
     else: 
-        return False, "no database metadata"
+        return False, "❌ This database does not contain the right metadata to be used with MarketLab"
 
 def validate_window(x, w):
-    if x > w:
+
+    if validate_is_int(w) is False:
+        return False, "❌ You must enter an integer greater than 0"
+    elif int(w) <= 0:
+        return False, "❌ You must enter an integer greater than 0"
+    if x > int(w):
         return True, f"❌ Not enough candles for a window of {w}. Choose a window size smaller than {x}."
-    elif validate_is_int(w) is False:
-        return False, "❌ You must enter an integer greater than 0"
-    elif w <= 0:
-        return False, "❌ You must enter an integer greater than 0"
     else:
         return False, None
 
@@ -95,14 +96,14 @@ def validate_date(date: dict):
         return False, "❌ You Must enter only intergers"
 
     try:
-        start_timestamp = datetime(year, month, day)
+        start_timestamp = datetime.datetime(year, month, day)
         start_timestamp = start_timestamp.timestamp() * 1000
 
     except ValueError as e:
         return False, f"❌ The date you choose is invalid: {e}."
         
-    if start_timestamp > datetime.today().timestamp() * 1000:
-        return False, f"❌ You must choose a past date (today's date is: {database.today()})"
+    if start_timestamp > datetime.datetime.today().timestamp() * 1000:
+        return False, f"❌ You must choose a past date (today's date is: {database.datetime.today()})"
 
     else: 
         return True, start_timestamp
@@ -134,4 +135,54 @@ def validate_marketlad_database(file):
             False
     else: 
         return False
+
+
+def validate_custom_file(file: str):
+    CUSTOM_FILE = Path(__file__).resolve().parent / file
+    if not CUSTOM_FILE.exists():
+        return False, "❌ This file does not exists"
+    elif CUSTOM_FILE.suffix.lower() != ".py":
+        return False, "❌ You must enter a python file (.py)."
+    else:
+        return file, CUSTOM_FILE
+
+def validate_custom_dict_form(custom_dict: dict, model: dict, custom_file):
+
+    try:
+        custom_dict = dict(custom_dict)
+        keys_list = custom_dict.keys()
+    except ValueError:
+        return False, [f"❌ {custom_dict} is not a python dictionary."], None
+
+    if not keys_list:
+        return False, [f"❌ {custom_dict} is empty"], None
+
+    else:
+        must_have = model.keys()
+        missing_list = []
+        values_err_list = []
+        for i in keys_list:
+            for n in must_have:
+                try:
+                    custom_dict[i][n]
+                except IndexError:
+                    missing_list.append(f"❌ {i} does not have a '{n}' key.")
+                    continue
+
+                if custom_dict[i][n] is model[n]:
+                    continue
+                else:
+                    values_err_list.append(f"❌ The value(s) of {custom_dict[i][n]} must be {model[i]}.")
+
+        if len(missing_list) >= 1:
+            if len(values_err_list) >= 1:
+                return False, missing_list, values_err_list
+            else: 
+                return False, missing_list, None
+        else: 
+            return True, None, None
+
+        
+    
+
 

@@ -1,9 +1,4 @@
 import questionary
-import data_extraction_service as de
-import sqlite3
-import applications as app
-from   questionary import *
-from rich.console import Console
 
 import event as ev
 
@@ -29,6 +24,8 @@ from indicators_service import *
 from events_service import *
 from stat_service import *
 from graph_plot_service import *
+
+import json as js
 
 DISPLAY_WIDTH = 100
 
@@ -171,31 +168,47 @@ def merge_registries(base_registry, custom_registry, registry_name):
         raise ValueError(f"{registry_name} must be a dictionary.")
     return {**base_registry, **custom_registry}
 
-def load_custom_indicators_and_events(err_color):
-    if not CUSTOM_FILE.exists():
-        questionary.print("No custom_indicators.py file found.",
-                          style="fg:yellow")
-        return None
+def load_custom_indicators_and_events(ressources: MarketLabRessources, err_color, file, root_dict, dict_name):
 
-    try:
-        spec = spec_from_file_location("custom_indicators", CUSTOM_FILE)
-        module = module_from_spec(spec)
-        spec.loader.exec_module(module)
+    model = {"name" : str,
+             "nb" : int,
+             "r" : list,
+             "f" : function,
+             "t" : str,
+             "fp" : list}
 
-        custom_indicator_dict = getattr(module, "indicator_dict", {})
-        custom_event_dict = getattr(module, "event_dict", {})
-        _validate_custom_registry(custom_indicator_dict, "indicator_dict", 1)
-        _validate_custom_registry(custom_event_dict, "event_dict", 2)
+    while True:
+        validation, err = validate_custom_file(file)
+        if validation is False:
+            questionary.print(f"{err}", style=err_color)
+        else:
+            file, CUSTOM_FILE = validation, err
+            break
 
-        questionary.print(f"Loaded {custom_indicator_dict.keys()} (custom indicator(s)) and {custom_event_dict.keys()} (custom event(s)).")
+    CUSTOM_FILE = Path(__file__).resolve().parent / file
 
-        return custom_indicator_dict, custom_event_dict
-    
+    spec = spec_from_file_location(file, CUSTOM_FILE)
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
 
-    except Exception as error:
-        questionary.print(f"❌ Unable to load custom indicators and events: {error}", style=err_color)
+    while True:
+        try:
+            custom_dict = getattr(module, dict_name, {})
+            break
+        except :
+            questionary.print(f"❌ {dict_name} does not exists in {file}.", style=err_color)
 
-        return None
+
+    validation, err_1, err_2 = validate_custom_dict_form(custom_dict, model)
+
+    if validation is True:
+        return ressources.add_multiple_indicators(custom_dict, root_dict)
+
+    else: 
+        for i in err_1:
+            questionary.print(f"{i}", style=err_color)
+        for i in err_2:
+            questionary.print(f"{i}", style=err_color)
 
 def checking_file(chemin, err_color):
 
@@ -242,41 +255,24 @@ def _database_details(path):
     return parts[1], parts[2]
 
 
+def data_base(pointer, logo, config, err_color, indic_dict, event_dict):
 
-
-def display_parameters(parameters, color):
-    for i in range(len(parameters)):
-        val = parameters[i]
-        val = str(val)
-        if (i+1)%3 != 0:
-            if len(str(val)) > 25:
-                x = len(str(val)) - 25
-                val = str(val)[:-x-3] + "..."
-                questionary.print(f"{val}" + " " * 5, end="", style=color)
-
-            else:
-                questionary.print(f"{val}" + " " * (30-(len(val))), end="", style=color)
-
-        else:
-            questionary.print(f"{val}" + " " * 15, style=color)
-
-    print("")
-
-def data_base(pointer, logo, config, err_color):
-
-    rep = questionary.select("Would you like to create or open a database?", choices=["Create a database", "Open a database"], pointer=pointer, style=config).ask()
+    rep = questionary.select("Would you like to create or open a database?", 
+                             choices=["Create a database", "Open a database"], 
+                             pointer=pointer, style=config).ask()
 
     if rep == "Open a database":
 
         while True:
             file = questionary.path("Database file (.db): ", default="marketlab_database_", style=config).ask()
-            if not is_marketlad_database(file) :
+            if not validate_is_marketlab_database(file):
                 questionary.print("❌ This is not a Market Lab database.", style=err_color)
-            elif is_marketlad_database:
+            elif validate_is_marketlab_database(file):
                 break
 
+
         selected_database = MarketLabDataBase(name=file)
-        ressources_database = MarketLabRessources(name=file)
+        ressources_database = MarketLabRessources(indic_dict, event_dict)
 
         return selected_database, ressources_database
 
@@ -324,7 +320,7 @@ def data_base(pointer, logo, config, err_color):
         new_database.create_database(symbol=symbol, timeframe=interval)
         new_database.database_commit()
 
-        ressources_database = MarketLabRessources(name=name)
+        ressources_database = MarketLabRessources(name=name, dictionary_indic=indic_dict, dictionary_event=event_dict)
         
         return new_database, ressources_database
 
@@ -361,16 +357,6 @@ def manage_custom_indicators_and_events(pointer, err_color, custom_indicator_dic
  
     
          
-def action_history(history, heading_color="fg:cyan"):
-
-    display_heading("📖 History", style=heading_color)
-
-    if len(history) == 0:
-        print("The action history is empty.")
-
-    else:
-        for i in range(len(history)):
-            print(history[i])
 
     
 def settings(pointer, logo_color, questions_color, answers_color, err_color, active_color, config, indications_color, heading_color):
@@ -456,8 +442,9 @@ def window_selection(active_database: MarketLabDataBase, config, err_color, root
         if window == "ALL":
             window = (x)
 
-        validation, err = validate_window(window)
+        validation, err = validate_window(x, window)
         if validation is True:
+            window = int(window)
             break
 
         else:
@@ -465,35 +452,38 @@ def window_selection(active_database: MarketLabDataBase, config, err_color, root
 
     if window > 1:
         name = root_name + "_" + str(window)
+    else:
+        name = root_name
 
     return window, name    
 
-def redefine_name(active_database, name, config, err_color):
+def redefine_name(active_database: MarketLabDataBase, name, config, err_color, pointer):
     og_name = name
-    while True:
-        res = questionary.select(f"Do you want to redifine {name}?", 
-                           choices=[f"Redefine {name}", f"Remplace the actual {name}", f"Do not calculate {name}"], 
-                           styl=config).ask()
-        
-        if res == f"Redefine {name}":
-            while True:
-                name = questionary.text(f"Redefine {name} (actual: {name})", default=name, style=config)
-                if og_name == name:
-                    questionary.print(f"❌ You must choose another name (actual name: {name})", style=err_color)
-                    continue
 
-                validation, err = validate_name(active_database=active_database, name=name, tabme="candles")
+    res = questionary.select(f"Do you want to redefine {name}?", 
+                        choices=[f"Redefine {name}", f"Remplace the actual {name}", f"Do not calculate {name}"], 
+                        style=config,
+                        pointer=pointer).ask()
+    
+    if res == f"Redefine {name}":
+        while True:
+            name = questionary.text(f"Redefine {name} (actual: {name})", default=name, style=config).ask()
+            if og_name == name:
+                questionary.print(f"❌ You must choose another name (actual name: {name})", style=err_color)
 
-                if validation is False:
-                    questionary.print(f"{err}", style=err_color)
-                else:
-                    break
-            return True, name
+            validation, err = validate_name(active_database=active_database, name=name, table="candles")
 
-        elif res == f"Remplace the actual {name}":
-            return False, name
-        else:
-            return False, None
+            if validation is False:
+                questionary.print(f"{err}", style=err_color)
+            else:
+                break
+        return True, name
+
+    elif res == f"Remplace the actual {name}":
+        active_database.drop_column(name, "table")
+        return False, name
+    else:
+        return False, None
 
 
 # DOWNLOAD DATA
@@ -516,7 +506,9 @@ def select_start_date(active_database:MarketLabDataBase, config):
                 questionary.print(f"{err}")
             
             else:
-                break
+                return int(err)
+
+
 
 def select_end_date(active_database: MarketLabDataBase, start_date, config, err_color):
 
@@ -526,7 +518,7 @@ def select_end_date(active_database: MarketLabDataBase, start_date, config, err_
                                 day=questionary.text("Day: ", style=config)).ask()
 
         if start["year"].upper() == "TODAY":
-            end_timestamp = active_database.get_last_timestamp() 
+            end_timestamp = datetime.datetime.today().timestamp()
             return int(end_timestamp*1000)
 
         else: 
@@ -537,10 +529,11 @@ def select_end_date(active_database: MarketLabDataBase, start_date, config, err_
         
             elif err > start_date:
                 start_date = start_date / 1000
-                questionary.print(f"❌ You must choose a date after the {datetime.fromtimestamp(start_date)}", style=err_color)
+                questionary.print(f"❌ You must choose a date after the {datetime.datetime.fromtimestamp(start_date)}", style=err_color)
             
             else:
                 return int(err)
+
 
 def download_data(active_database: MarketLabDataBase, history, config, pointer, indications_color, err_color):
 
@@ -604,12 +597,28 @@ def indicator_selection(indicator_list, err_color, config):
 
     return name
 
-def indicator_parameters_genapp(nb_para, existing_parameters, prompt: list, config, err_color):
+def forced_parameter_selection(existing_parameters: list, forced_parameter):
+    forced_options = []
+    for i in range(len(existing_parameters)):
+        if forced_parameter in existing_parameters[i]:
+            forced_options.append(existing_parameters[i])
+
+    if "open_time" in forced_options:
+        forced_options.remove("open_time")
+
+    if "close_time" in forced_options:
+        forced_options.remove("close_time")
+
+    return forced_options
+
+def indicator_parameters_genapp(nb_para, existing_parameters, prompt: list, config, err_color, fp, fp_index, indications_color):
 
     parameters = []
 
-    for i in range(nb_para):
+    if nb_para > 0:
+        display_parameters(existing_parameters.remove("close_time"), indications_color)
 
+    for i in range(nb_para):
         while True:
             parameter = questionary.autocomplete(f"{prompt[i]}", choices=existing_parameters, style=config).ask()
             
@@ -618,6 +627,23 @@ def indicator_parameters_genapp(nb_para, existing_parameters, prompt: list, conf
             else:
                 break
         parameters.append(parameter)
+
+    if fp:
+        for i in range(len(fp)):
+            forced_options = forced_parameter_selection(existing_parameters, fp[i])
+            if not forced_options:
+                questionary.print(f"❌ Ypu must have {fp} data in your MarketLab database")
+            if len(forced_options) == 1:
+                parameters.append(forced_options[0])
+            else:
+                display_parameters(forced_options, indications_color)
+                while True:
+                    parameter = questionary.autocomplete(f"Choose a {fp[i]}", choices=forced_options, style=config).ask()
+                    if parameters not in forced_options:
+                        questionary.print(f"❌ Select a parameter from the list.")
+                    else:
+                        parameters.insert(fp_index[i], parameter)
+                        break
 
     return parameters
 
@@ -670,6 +696,30 @@ def name_series(active_database, root_name, window_series, err_color, config):
                 names_list.append((None, False))
     return names
 
+def search_for_hash(active_database: MarketLabDataBase, h, h_list, type, indications_color, name):
+    if type == "event":
+        prompt_metadata = "events_metadata"
+        prompt_name = "event_name"
+    else:
+        prompt_metadata = "indicators_metadata"
+        prompt_name = "indicator_name"
+
+    if h in h_list:
+        n = active_database.get_data_where_a_equal_b(prompt_metadata, prompt_name, h, "hash")
+        questionary.print(f"{n} already uses the exact same parameters you choose.", style=indications_color)
+        choices=[f"Remplace {n}", f"Cancel {name} calculation", f"Calculate {name} anyway"]
+        res = questionary.select(f"Do you want to remplace {n} ?", choices=choices)
+
+        if res == choices[0]:
+            return True, True, n
+        elif res == choices[1]:
+            return False, False, None
+        else:
+            return True, False, None
+
+    else:
+        return None, None, None
+
 def calculate_indic(active_database: MarketLabDataBase, 
                     ressources: MarketLabRessources, 
                     history, pointer, config, err_color, indications_color):
@@ -678,13 +728,11 @@ def calculate_indic(active_database: MarketLabDataBase,
 
     symbol              = active_database.get_symbol()
     timeframe           = active_database.get_timeframe()
-    cursor              = active_database.cursor
     conn                = active_database.conn
     existing_parameters = active_database.get_columns("candles")
 
-    indicator_dict = ressources.get_indicator_dict()
-    indicator_list = indicator_list.keys()
-    indicator_list = indicator_dict.remove("open_time")
+    indicator_list = ressources.get_indicator_list()
+
 
 # INDICATOR SELECTION  ------------------
 
@@ -701,10 +749,11 @@ def calculate_indic(active_database: MarketLabDataBase,
     nb_para          = ressources.get_indicator_nb_parameters(name)
     f                = ressources.get_indicator_function(name)
     fp               = ressources.get_indicator_forced_parameters(name)
+    if fp is not None:
+        index_fp = ressources.get_indicator_index_forced_parameter(name)
+
 
 # PARAMETERS SELECTION  --------
-
-    display_parameters(existing_parameters, color=indications_color)
 
     # GENERAL APP --------------
     if function_type == "general_app":
@@ -712,7 +761,9 @@ def calculate_indic(active_database: MarketLabDataBase,
                                        existing_parameters=existing_parameters, 
                                        config=config, 
                                        err_color=err_color,
-                                       prompt=prompt)
+                                       prompt=prompt, fp=fp,
+                                       fp_index=index_fp, 
+                                       indications_color=indications_color)
         
     # CUSTOM -------------------
     elif function_type == "custom":
@@ -729,7 +780,7 @@ def calculate_indic(active_database: MarketLabDataBase,
     after_name = questionary.select("Do you want append selected parameters to the indicator name?", 
                                     choices=["Append selected parameters to the indicator name",
                                              "Do not append selected parameters to the indicator name"],
-                                             style=config).ask()
+                                             style=config, pointer=pointer).ask()
     if after_name == "Append selected parameters to the indicator name":
         for i in range(len(parameters)):
             root_name += "_"+str(parameters[i])
@@ -746,7 +797,7 @@ def calculate_indic(active_database: MarketLabDataBase,
 
         if function_type == "general_app":
 
-            window, root_name = window_selection(root_name=root_name, config=config, err_color=err_color)
+            window, root_name = window_selection(active_database=active_database, root_name=root_name, config=config, err_color=err_color)
 
             while True:
                 validation, err = validate_name(active_database=active_database, name=root_name, table="candles")
@@ -754,12 +805,32 @@ def calculate_indic(active_database: MarketLabDataBase,
                     break
                 else:
                     questionary.print(f"{err}", style=err_color)
-                    redefine_name(active_database=active_database, 
+                    validation, root_name = redefine_name(active_database=active_database, 
                                   name=root_name, 
                                   config=config, 
-                                  err_color=err_color)
+                                  err_color=err_color,
+                                  pointer=pointer)
+                    if name is None:
+                        return None
 
-            values = app.general_application(active_database, name, f, window, parameters, last_timestamp=1)
+            data_for_h = active_database.build_data_for_hash(parameters, window, f)
+            h = active_database.calculate_hash(data_for_h)
+            hash_list = active_database.get_hash_indic()
+
+            calculate, remplace, n = search_for_hash(active_database=active_database, 
+                                                  h=h, 
+                                                  h_list=hash_list,
+                                                  type="indicator",
+                                                  name=name,
+                                                  indications_color=indications_color)
+
+            if calculate is False:
+                return 
+            elif remplace is True:
+                active_database.drop_column(n, "candles")
+                active_database.delete_values("indicators_metadata", n)
+
+            values = general_application(active_database, name, f, window, parameters)
             return values
         # CUSTOM
 
@@ -772,9 +843,26 @@ def calculate_indic(active_database: MarketLabDataBase,
                                      name=root_name,
                                      err_color=err_color,
                                      table="candles")
+            if not name:
+                return None
+
+            data_for_h = active_database.build_data_for_hash(parameters, 0, f)
+            h = active_database.calculate_hash(data_for_h)
+            hash_list = active_database.get_data("indicators_metadata", "hash")
+
+            calculate, remplace, n = search_for_hash(active_database=active_database, 
+                                                  h=h, 
+                                                  h_list=hash_list,
+                                                  type="indicator",
+                                                  name=name)
+            if calculate is False:
+                return 
+            elif remplace is True:
+                active_database.drop_column(n, "candles")
+                active_database.delete_values("indicators_metadata", n)
 
             if not name:
-                return 
+                return None
 
             f(active_database.cursor, parameters, name)
         
@@ -798,18 +886,13 @@ def calculate_indic(active_database: MarketLabDataBase,
                                         err_color=err_color, 
                                         config=config)
 
-            compute_series(cursor=cursor, 
-                        root_name=root_name, 
-                        function_type=function_type,
-                        indicator_function=f,
-                        window_series=series, 
-                        data=parameters, 
-                        indications_color=indications_color, 
-                        err_color=err_color,
-                        pointer=pointer,
-                        config=config,
-                        index=index_serie_on_para, 
-                        last_timestamp=1)
+            compute_series(active_database=active_database,
+                           ressources=ressources,
+                           name=name,
+                           name_series=name_series_,
+                           window_series=series,
+                           parameters=parameters,
+                           indic_function=f)
 
         # CUSTOM ----------------------
 
@@ -828,18 +911,13 @@ def calculate_indic(active_database: MarketLabDataBase,
 
         print(f"{root_name}")
 
-        compute_series(cursor=cursor, 
-                        root_name=root_name, 
-                        function_type=function_type,
-                        indicator_function=f,
-                        window_series=series, 
-                        data=parameters, 
-                        indications_color=indications_color, 
-                        err_color=err_color,
-                        pointer=pointer,
-                        config=config,
-                        index=index_serie_on_para, 
-                        last_timestamp=1)
+        compute_series(active_database=active_database,
+                        ressources=ressources,
+                        name=name,
+                        name_series=name_series_,
+                        window_series=series,
+                        parameters=parameters,
+                        indic_function=f)
 
     conn.commit()
     history.append(f"Serie {root_name} {window_series} {parameters} Calculated on {symbol} {timeframe}")
@@ -942,7 +1020,24 @@ def calculate_event(active_database: MarketLabDataBase,
 
         questionary.print(f"Event name: {root_name}")
 
-        if root_name: 
+        
+        if root_name:
+            para_dict = js.dumps(parameters)
+            data_for_h =  para_dict | {"f" : f.__name__}
+            h = active_database.calculate_hash(data_for_h)
+            hash_list = active_database.get_data("events_metadata", "hash")
+
+            calculate, remplace, n = search_for_hash(active_database=active_database, 
+                                                  h=h, 
+                                                  h_list=hash_list,
+                                                  type="event",
+                                                  name=root_name)
+
+            if calculate is False:
+                return 
+            elif remplace is True:
+                active_database.drop_column(n, "candles")
+                active_database.delete_values("event_metadata", n)
 
             f(cursor, parameters, root_name)
             cursor.connection.commit()
@@ -977,7 +1072,7 @@ def calculate_event(active_database: MarketLabDataBase,
 
 # WINDOW SELECTION
 
-        window, root_name = window_event_selection(active_database=active_database, config=config, err_color=err_color, root_name=root_name)
+        window, root_name = window_selection(active_database=active_database, config=config, err_color=err_color, root_name=root_name)
 
         validation, err = validate_name(active_database=active_database, name=root_name, table="candles")
         if validation is False:
@@ -987,6 +1082,23 @@ def calculate_event(active_database: MarketLabDataBase,
                             config=config, 
                             err_color=err_color)
         if root_name:
+            para_dict = js.dumps(parameters)
+            data_for_h =  para_dict | {"f" : f.__name__}
+            h = active_database.calculate_hash(data_for_h)
+            hash_list = active_database.get_data("events_metadata", "hash")
+
+            calculate, remplace, n = search_for_hash(active_database=active_database, 
+                                                  h=h, 
+                                                  h_list=hash_list,
+                                                  type="event",
+                                                  name=root_name)
+
+            if calculate is False:
+                return 
+            elif remplace is True:
+                active_database.drop_column(n, "candles")
+                active_database.delete_values("event_metadata", n)
+
             ganeral_event_application(active_database=active_database, 
                                       name=root_name, 
                                       function=f, 
@@ -1169,30 +1281,34 @@ def delete_col(active_database: MarketLabDataBase, history, pointer, config, err
     target = questionary.select("What would you like to delete?", ["An indicator", "A status"], pointer=pointer, style=config).ask()
 
     if target == "An indicator":
-        existing_parameters = active_database.get_columns("candles").remove("open_time")
+        existing_parameters = active_database.get_columns("candles")
+        existing_parameters.remove("open_time")
+        existing_parameters.remove("close_time")
         if not existing_parameters:
             questionary.print("No indicator can be deleted.", style="fg:yellow")
             return history
 
         while True:
             display_parameters(existing_parameters, indications_color)
-            parameters = questionary.autocomplete("Select an indicator:", choices=existing_parameters, style=config).ask()
+            name = questionary.autocomplete("Select an indicator:", choices=existing_parameters, style=config).ask()
 
-            if parameters not in existing_parameters:
-                questionary.print("❌ Select a status from the list.", style=err_color)
+            if name not in existing_parameters:
+                questionary.print("❌ Select a indicator from the list.", style=err_color)
             else:
                 break
 
             
-        rep = yes_no(f'Permanently delete "{parameters}"?', pointer, config)
+        rep = yes_no(f'Permanently delete "{name}"?', pointer, config)
 
         if rep == "Yes":
-            active_database.drop_column(parameters)
-            history.append(f"{parameters} deleted in {symbol} {timeframe}.")
+            active_database.drop_column(name, "candles")
+            active_database.delete_values("indicators_metadata", name, "indicator_name")
+            history.append(f"{name} deleted in {symbol} {timeframe}.")
 
 
     if target == "A status":
-        existing_parameters = active_database.get_columns("status").remove("open_time")
+        existing_parameters = active_database.get_columns("status")
+        existing_parameters.remove("open_time")
         if not existing_parameters:
             questionary.print("No status can be deleted.", style="fg:yellow")
             return history
@@ -1200,20 +1316,20 @@ def delete_col(active_database: MarketLabDataBase, history, pointer, config, err
         while True:
 
             display_parameters(existing_parameters, indications_color)
-            parameters = questionary.autocomplete("Select a status:", choices=existing_parameters, style=config).ask()
+            name = questionary.autocomplete("Select a status:", choices=existing_parameters, style=config).ask()
 
-            if parameters not in existing_parameters:
+            if name not in existing_parameters:
                 questionary.print("❌ Select a status from the list.", style=err_color)
             else:
                 break
 
-        if parameters in existing_parameters:
-            rep = yes_no(f'Permanently delete "{parameters}"?', pointer, config)
+        if name in existing_parameters:
+            rep = yes_no(f'Permanently delete "{name}"?', pointer, config)
 
             if rep == "Yes":
-                active_database.drop_column(parameters, "status")
-                history.append(f"{parameters} deleted in {symbol} {timeframe}.")
-
+                active_database.drop_column(name, "status")
+                active_database.delete_values("events_metadata", name, "event_name")
+                history.append(f"{name} deleted in {symbol} {timeframe}.")
     return history
 
 
@@ -1223,16 +1339,14 @@ def take_look(active_database: MarketLabDataBase, ressources: MarketLabRessource
     display_title("👀 Inspect Data", "fg:blue")
 
     cursor = active_database.cursor
-    existing_para
-
-    indicator_dict = ressources.get_indicator_dict()
+    indicator_dict = ressources.get_indicator_list()
 
     look = questionary.select("What would you like to inspect?", ["Indicators", "Status", "Available indicators functions", "Available events functions"], pointer=pointer, style=config).ask()
     
     if look == "Indicators":
-        existing_para = active_database.get_columns("candles").remove("open_time")
+        existing_para = active_database.get_columns("candles")
 
-        copy = questionary.select("Indicators:", choices=indicator_dict, pointer=pointer, style=config).ask()
+        copy = questionary.select("Indicators:", choices=existing_para, pointer=pointer, style=config).ask()
         nb = active_database.count_disctinc("candles", copy)    
 
         rows = active_database.get_data("candles", copy)
@@ -1257,7 +1371,7 @@ def take_look(active_database: MarketLabDataBase, ressources: MarketLabRessource
 
     if look == "Available indicators functions":
 
-        function_list = ressources.get_indicator_dict().keys()
+        function_list = ressources.get_indicator_list()
         display_parameters(function_list, indications_color)
         while True:
             copy = questionary.autocomplete("Select an indicator function:", choices=function_list, pointer=pointer, style=config).ask()
@@ -1324,6 +1438,19 @@ def take_look(active_database: MarketLabDataBase, ressources: MarketLabRessource
         
     return None
 
+
+# HISTORY 
+
+def action_history(history, heading_color="fg:cyan"):
+
+    display_heading("📖 History", style=heading_color)
+
+    if len(history) == 0:
+        print("The action history is empty.")
+
+    else:
+        for i in range(len(history)):
+            print(history[i])
 
 
 

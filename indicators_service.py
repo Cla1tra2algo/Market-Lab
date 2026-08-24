@@ -9,12 +9,12 @@ from numpy.lib.stride_tricks import sliding_window_view
 
 def general_application(active_database: MarketLabDataBase, name, function, window, parameters):
 
-    last_timestamp = active_database.get_last_timestamp()
+    #last_timestamp = active_database.get_last_timestamp()
 
     window = int(window)
     cursor = active_database.cursor
 
-    if active_database.column_exists(cursor, "candles", name) is False:
+    if active_database.column_exists("candles", name) is False:
         active_database.add_column(name, "candles")
     else:
         active_database.drop_column(name, "candles")
@@ -31,8 +31,7 @@ def general_application(active_database: MarketLabDataBase, name, function, wind
     for i in range(len(parameters)):
         data = None
         data = active_database.get_data(table="candles", column=parameters[i])
-        
-        data = np.array([r[0] for r in data])
+        data = np.array(data)
         mat.append(data)
 
     rows = np.array(mat)
@@ -75,11 +74,13 @@ def general_application(active_database: MarketLabDataBase, name, function, wind
             end="\r"
         )
     json_para = js.dumps(parameters)
+    data_for_h = active_database.build_data_for_hash(parameters, window, function)
 
     active_database.add_calculated_indicator(results=results, 
                                              name=name, 
                                              json_para=json_para, 
-                                             function_name=function.__name__)
+                                             function_name=function.__name__,
+                                             data_for_h=data_for_h)
 
 def window_series(config, err_color):
     while True :

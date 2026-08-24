@@ -839,7 +839,7 @@ INDICATOR_DICT = {
                     "r" : [("close",
                             "Select a first value to apply log: ",
                             lambda x, para_list: (True, None) if x in para_list else (False, "❌ You must select a value from the list"))],
-                    "f" : log_,
+                    "f" : log_.__name__,
                     "t" : "general_app",
                     "fp" : []},
 
@@ -848,14 +848,14 @@ INDICATOR_DICT = {
                     "r" : [],
                     "f" : bol_band_up,
                     "t" : "general_app",
-                    "fp" : [("sma", 0)("std_dev", 1)]},
+                    "fp" : [("sma", 0), ("std_dev", 1)]},
 
     "bol_band_down": {"name" : "bol_band_down",
                     "nb" : 0,
                     "r" : [],
                     "f" : bol_band_down,
                     "t" : "general_app",
-                    "fp" : [("sma", 0)("std_dev", 1)]},
+                    "fp" : [("sma", 0), ("std_dev", 1)]},
 
     "avg_gain":    {"name" : "avg_gain",
                     "nb" : 1,

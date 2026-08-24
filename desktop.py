@@ -40,7 +40,7 @@ heading_color = "fg:cyan"
 style = questionary.Style([("question", questions_color), ("answer", answers_color)])
 
 
-base_indicator_dict = mf.indicator_dict
+base_indicator_dict = mf.INDICATOR_DICT
 custom_indicator_dict = {}
 indicator_dict = dict(base_indicator_dict)
 
@@ -57,23 +57,24 @@ questionary.print(logo, style=logo_color)
 print("")
 
 
-active_database, ressources = data_base(pointer, logo, config=style, err_color=err_color)
-
+active_database, ressources = data_base(pointer, logo, config=style, err_color=err_color, indic_dict=base_indicator_dict, event_dict=base_event_dict)
 active_database.database_commit()
+
+ressources.add_multiple_indicators(mf.INDICATOR_DICT, {})
 
 history = []
 
 
 def run_safely(action, *args, **kwargs):
-    try:
-        return action(*args, **kwargs)
-    except (RuntimeError, ValueError, sqlite3.Error) as error: 
-        questionary.print(f"❌ {error}", style=err_color)
-        return None
+    #try:
+    
+    return action(*args, **kwargs)
+    #except (RuntimeError, ValueError, sqlite3.Error) as error: 
+        #questionary.print(f"❌ {error}", style=err_color)
+        #return None
 
 
 while True :
-
     command = questionary.select("Actions : ", 
                                 choices = [
                                 "💾 Download Data",
@@ -87,7 +88,6 @@ while True :
                                 "🚪 Exit"], pointer=pointer, style=style).ask()
 
     print(""*80, end="\r")
-
 
     if command == "💾 Download Data":
         while True:
@@ -232,8 +232,12 @@ while True :
                     active_database.close_database()
 
                     active_database, ressources = data_base(
-                        pointer, logo, err_color=err_color, config=style
+                        pointer, logo, err_color=err_color, config=style,
+                        indic_dict=base_indicator_dict,
+                        event_dict=base_event_dict
                     )
+
+                    
 
                     res = skip(pointer, config=style, action="📁 Open or Create a Database")
                     turn_page(active_database, logo, logo_color, active_color=active_file)
