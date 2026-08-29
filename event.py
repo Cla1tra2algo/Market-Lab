@@ -16,7 +16,6 @@ def _isfloat(value):
     except ValueError:
         return False
 
-
 def peaks_detection(cursor, parameters, name):
 
     if column_exists(cursor, "status", name) is False:
@@ -68,12 +67,7 @@ def peaks_detection(cursor, parameters, name):
 
     print(f"Applying peaks detection with prominence: {prominence_para} on {data}... ")
 
-    cursor.executemany(f"""
-    UPDATE status
-    SET {name} = ?
-    WHERE open_time = ?
-    """, data)
-    cursor.connection.commit()
+    return data
 
 def cross(data, window_opentimes, open_times):
 
@@ -89,15 +83,13 @@ def cross(data, window_opentimes, open_times):
             continue
 
         if values1_window[i-1] is not None and values2_window[i-1] is not None and values1_window[i] is not None and values2_window[i] is not None and values1_window[i-1] < values2_window[i-1] and values2_window[i] < values1_window[i]:
-            corresponding_opentime = window_opentimes[i] # récupération de l'open_time qui correspond a la valeur max
-            corresponding_index_over.append(list(open_times).index(corresponding_opentime)) # récupération de l'index de l'open_time dans la liste des open times
-
+            corresponding_opentime_over = window_opentimes[i] # récupération de l'open_time qui correspond a la valeur max
+            
         elif values1_window[i-1] is not None and values2_window[i-1] is not None and values1_window[i] is not None and values2_window[i] is not None and values1_window[i-1] > values2_window[i-1] and values2_window[i] > values1_window[i]:
-            corresponding_opentime = window_opentimes[i] # récupération de l'open_time qui correspond a la valeur min
-            corresponding_index_under.append(list(open_times).index(corresponding_opentime)) # récupération de l'index de l'open_time dans la liste des open times
+            corresponding_opentime_under = window_opentimes[i] # récupération de l'open_time qui correspond a la valeur min
+            
 
-
-    return (corresponding_index_over, 1), (corresponding_index_under, -1)
+    return (corresponding_opentime_over, 1), (corresponding_opentime_under, -1)
 
 def over_under(data, window_opentimes, open_times):
 
@@ -110,15 +102,11 @@ def over_under(data, window_opentimes, open_times):
     for i in range(len(open_times)):
 
         if values1_window[i] is not None and values2_window[i] is not None and values1_window[i] > values2_window[i]:
-            corresponding_opentime = window_opentimes[i]                             # récupération de l'open_time qui correspond a la valeur max
-            corresponding_index_over.append(list(open_times).index(corresponding_opentime)) # récupération de l'index de l'open_time dans la liste des open times
-
+            corresponding_opentime_over = window_opentimes[i]                             # récupération de l'open_time qui correspond a la valeur max
         elif values1_window[i] is not None and values2_window[i] is not None and values1_window[i] < values2_window[i]:
-            corresponding_opentime = window_opentimes[i]                             # récupération de l'open_time qui correspond a la valeur min
-            corresponding_index_under.append(list(open_times).index(corresponding_opentime)) # récupération de l'index de l'open_time dans la liste des open times
-
-
-    return (corresponding_index_over, 1), (corresponding_index_under, -1)
+            corresponding_opentime_under = window_opentimes[i]                                     # récupération de l'open_time qui correspond a la valeur min
+            
+    return (corresponding_opentime_over, 1), (corresponding_opentime_under, -1)
 
 def highest_lowest(data, window_opentimes, open_times):
 
@@ -126,28 +114,72 @@ def highest_lowest(data, window_opentimes, open_times):
 
     id = list(values_window).index(max(values_window))                           # récupération de l'index de la plus grande valeur
 
-    corresponding_opentime = window_opentimes[id]                                # récupération de l'open_time qui correspond a la valeur max
-    
-    corresponding_index_highest = list(open_times).index(corresponding_opentime) # récupération de l'index de l'open_time dans la liste des open times
+    corresponding_opentime_highest = window_opentimes[id]                                # récupération de l'open_time qui correspond a la valeur max
     
 
     id = list(values_window).index(min(values_window)) # récupération de l'index de la plus grande valeur
-    corresponding_opentime = window_opentimes[id]      # récupération de l'open_time qui correspond a la valeur max
-        
-    corresponding_index_lowest = list(open_times).index(corresponding_opentime) # récupération de l'index de l'open_time dans la liste des open times
-
-    return ([corresponding_index_highest], 1), ([corresponding_index_lowest], -1)
+    corresponding_opentime_lowest = window_opentimes[id]      # récupération de l'open_time qui correspond a la valeur max
+    
+    return ([corresponding_opentime_highest], 1), ([corresponding_opentime_lowest], -1)
 
 
 base_event_dict = {
-    "cross" : (cross, 2, ["sma"], "general_app"),
-    "highest_lowest" : (highest_lowest, 1, ["close"], "general_app"),
-    "over_under" : (over_under, 2, ["close", "sma"], "general_app"),
-    "peaks_detection" : (peaks_detection, 
-                         2, 
-                         [("Select a prominence: ", lambda value, parameter_list: True if _isfloat(value) else print("❌ The prominence must be a float.")),
-                          ("Select a parameter: " , lambda value, parameter_list: True if value in parameter_list else print(f"❌ The parameter must be one of the following: {parameter_list}"))],
-                         "custom")
+    "cross": {
+        "name": "cross",
+        "nb": 2,
+        "r": [
+            ("series_a", "Select first series:", lambda x, para_list: (True, None) if x in para_list else (False, "❌ You must select a value from the list")),
+            ("series_b", "Select second series:", lambda x, para_list: (True, None) if x in para_list else (False, "❌ You must select a value from the list")),
+        ],
+        "f": cross,
+        "t": "general_app",
+        "fp": [],
+        "w": (False, 1),
+        "return": "index",
+    },
+
+    "highest_lowest": {
+        "name": "highest_lowest",
+        "nb": 1,
+        "r": [
+            ("close", "Select a series:", lambda x, para_list: (True, None) if x in para_list else (False, "❌ You must select a value from the list")),
+        ],
+        "f": highest_lowest,
+        "t": "general_app",
+        "fp": [],
+        "w": (True, 1),
+        "return": "index",
+    },
+
+    "over_under": {
+        "name": "over_under",
+        "nb": 2,
+        "r": [
+            ("series_a", "Select first series:", lambda x, para_list: (True, None) if x in para_list else (False, "❌ You must select a value from the list")),
+            ("series_b", "Select second series:", lambda x, para_list: (True, None) if x in para_list else (False, "❌ You must select a value from the list")),
+        ],
+        "f": over_under,
+        "t": "general_app",
+        "fp": [],
+        "w": (False, 1),
+        "return": "index",
+    },
+
+    "peaks_detection": {
+        "name": "peaks_detection",
+        "nb": 2,
+        "r": [("parameter", 
+               "Select a parameter:", 
+               lambda value, parameter_list: (True, None) if value in parameter_list else (False, f"❌ The parameter must be one of the following: {parameter_list}")),],
+        "f": peaks_detection,
+        "t": "custom",
+        "fp": [],
+        "w": (False, 1),
+        "return": "all",
+        "args" : [("prominence", 
+                   "Select a prominence:", 
+                   lambda value: (True, None) if _isfloat(value) else (False, "❌ The prominence must be a float.")),]
+    },
 }
 
 

@@ -11,7 +11,7 @@ def plot(active_database: MarketLabDataBase, values, status):
     nb = len(values)
 
     for i in range(nb):
-        values_list.append(active_database.get_data("candles", values[i]))
+        values_list.append(active_database.get_data_by_open_time("candles", values[i]))
 
    
     open_times = active_database.get_open_times()

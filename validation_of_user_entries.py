@@ -13,9 +13,9 @@ def column_exists(cursor, table, column):
 def validate_identifier(value):
     return isinstance(value, str) and re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", value) is not None
 
-def validate_name(active_database: MarketLabDataBase, name, table):
-
-    if name in active_database.get_columns(table):
+def validate_name(active_database: MarketLabDataBase, name: str, table: str):
+    existing = active_database.get_columns(table)
+    if name in existing:
         return False, "❌ This name is already associeted with an indicator"
     
     elif validate_identifier is False:
@@ -108,7 +108,7 @@ def validate_date(date: dict):
     else: 
         return True, start_timestamp
 
-def validate_parameter(para_list, para, name: str):
+def validate_parameter(para_list, para, name):
     if para in para_list:
         return True, None
     else: 
@@ -135,7 +135,6 @@ def validate_marketlad_database(file):
             False
     else: 
         return False
-
 
 def validate_custom_file(file: str):
     CUSTOM_FILE = Path(__file__).resolve().parent / file
@@ -182,7 +181,13 @@ def validate_custom_dict_form(custom_dict: dict, model: dict, custom_file):
         else: 
             return True, None, None
 
+def validate_custom_dict_name(dict_name, file, module):
+    try:
+        dict_name = getattr(module, dict_name, {})
+        return True, None
+    except :
+        return False, f"❌ {dict_name} does not exists in {file}."
         
-    
+
 
 

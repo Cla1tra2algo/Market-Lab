@@ -7,7 +7,12 @@ import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
 
 
-def general_application(active_database: MarketLabDataBase, name, function, window, parameters):
+def general_application(active_database: MarketLabDataBase, 
+                        name, 
+                        function, 
+                        window, 
+                        parameters, 
+                        indicator_return, *args):
 
     #last_timestamp = active_database.get_last_timestamp()
 
@@ -18,6 +23,7 @@ def general_application(active_database: MarketLabDataBase, name, function, wind
         active_database.add_column(name, "candles")
     else:
         active_database.drop_column(name, "candles")
+        active_database.delete_values("indicator_metadata", name, "indicator_name")
         active_database.database_commit()
         active_database.add_column(name, "candles")
 
@@ -30,7 +36,7 @@ def general_application(active_database: MarketLabDataBase, name, function, wind
 
     for i in range(len(parameters)):
         data = None
-        data = active_database.get_data(table="candles", column=parameters[i])
+        data = active_database.get_data_by_open_time(table="candles", column=parameters[i])
         data = np.array(data)
         mat.append(data)
 
@@ -58,11 +64,17 @@ def general_application(active_database: MarketLabDataBase, name, function, wind
 
         data_s = np.array(data_s)
 
-        func_return = str(function(data_s))
+        if not args:
+            func_return = function(data_s)
+        if args:
+            func_return = function(data_s, args)
 
-        if func_return != "None":
+        if indicator_return == "all":
+            results = [(func_return[i], open_times[i]) for i in range(len(func_return))]
+            break
+
+        else:
             results.append((float(func_return), open_times[window+i - 1]))
-
 
         if type(data_s[-1]) != str :
             data_s = np.append(data_s, func_return)
@@ -74,7 +86,7 @@ def general_application(active_database: MarketLabDataBase, name, function, wind
             end="\r"
         )
     json_para = js.dumps(parameters)
-    data_for_h = active_database.build_data_for_hash(parameters, window, function)
+    data_for_h = active_database.build_data_for_hash(parameters, window, function, args)
 
     active_database.add_calculated_indicator(results=results, 
                                              name=name, 
@@ -82,46 +94,6 @@ def general_application(active_database: MarketLabDataBase, name, function, wind
                                              function_name=function.__name__,
                                              data_for_h=data_for_h)
 
-def window_series(config, err_color):
-    while True :
-        window_start = questionary.text("Start of the series:", style=config).ask()
-        try:
-            window_start = int(window_start)
-            break
-        except ValueError:
-            print(""*80, end="\r")
-            print("")
-            questionary.print("❌ You must enter an integer greater than 0", style=err_color)
-    window_series = (window_start, None, None)
-
-    while True :
-        window_end = questionary.text("End of the series:", style=config).ask()
-        try:
-            window_end = int(window_end)
-            if window_end > window_start:
-                break
-            else:
-                questionary.print(f"❌ You must enter a value greater than the start of the serie (currantly {window_start})")
-        except ValueError:
-            print(""*80, end="\r")
-            print("")
-            questionary.print("❌ You must enter an integer greater than 0", style=err_color)
-
-    window_series = (window_start, window_end, None)
-
-    while True :
-        window_step = questionary.text("Step of the series:", style=config).ask()
-        try:
-            window_step = int(window_step)
-            break
-        except ValueError:
-            print(""*80, end="\r")
-            print("")
-            questionary.print("❌ You must enter an integer greater than 0", style=err_color)
-
-        window_series = (window_start, window_end, window_step)
-
-    return window_series
 
 def defining_name_series(active_database: MarketLabDataBase, root_name: str, window_series: tuple):
     name_series = []
@@ -140,7 +112,9 @@ def compute_series(active_database: MarketLabDataBase,
                    name_series: list, 
                    window_series: tuple, 
                    parameters: list,
-                   indic_function: function):
+                   indic_function: function,
+                   index: int,
+                   indicator_return: str):
     
     t = ressources.get_indicator_type(name)
 
@@ -148,18 +122,29 @@ def compute_series(active_database: MarketLabDataBase,
     end = window_series[1]
     step = window_series[2]
 
+    count = 0
+
     if t == "general_app":
+        
         for i in range(start, end, step):
-            if name_series[i][1] is False:
+            if name_series[count][1] is False:
                 continue
             else:
-                general_application(active_database=active_database, name=name_series[i], function=indic_function, window=i, parameters=parameters)
+                general_application(active_database=active_database, 
+                                    name=name_series[count][0], 
+                                    function=indic_function, 
+                                    window=i, 
+                                    parameters=parameters,
+                                    indicator_return=indicator_return)
+            count += 1
 
     else:
         cursor = active_database.cursor
         for i in range(start, end, step):
-            if name_series[i][1] is False:
+            if name_series[count][1] is False:
                 continue
             else: 
-                parameters[i] = i 
-                indic_function(cursor, parameters, name[i])
+                parameters[index] = i 
+                indic_function(cursor, parameters, name_series[count][0])
+            count += 1
+    

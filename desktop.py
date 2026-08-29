@@ -102,8 +102,8 @@ while True :
             run_safely(calculate_indic, 
                             ressources=ressources,
                             active_database=active_database,
-                            history=history,                            
-                            pointer=pointer, 
+                            history=history,
+                            pointer=pointer,
                             err_color=err_color, 
                             config=style, 
                             indications_color=indications_color)
@@ -159,7 +159,7 @@ while True :
 
             if res == "🎨 Theme":
                 while True:
-                    pointer, logo_color, questions_color, answers_color, err_color, active_file, indications_color, heading_color = settings(
+                    pointer, logo_color, questions_color, answers_color, err_color, active_file, indications_color, heading_color = theme(
                         pointer,
                         logo_color,
                         questions_color,
@@ -185,11 +185,14 @@ while True :
                 while True:
                     custom_registries = run_safely(
                     manage_custom_indicators_and_events,
-                    pointer,
-                    err_color,
-                    custom_indicator_dict,
-                    custom_event_dict,
-                    config=style
+                    active_database=active_database,
+                    ressources=ressources,
+                    pointer=pointer,
+                    err_color=err_color,
+                    custom_indic_dict=custom_indicator_dict,
+                    custom_event_dict=custom_event_dict,
+                    config=style,
+                    indications_color=indications_color
                     )
                     if custom_registries is not None:
                         custom_indicator_dict, custom_event_dict = custom_registries

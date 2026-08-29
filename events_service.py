@@ -7,7 +7,12 @@ def ganeral_event_application(active_database: MarketLabDataBase,
                               name: str, 
                               function: function, 
                               window: int, 
-                              parameters: list):
+                              parameters: list,
+                              args: list,
+                              event_return: str,
+                              event_window):
+
+    
 
     nb = active_database.count("candles", "open_times")
     cursor = active_database.cursor
@@ -60,3 +65,21 @@ def ganeral_event_application(active_database: MarketLabDataBase,
                                          function_name=function.__name__, 
                                          json_para=json_para)
 
+
+
+    for i in range(len(parameters)):
+        data_list = active_database.get_data("candles", parameters[i])
+        rows.append([r[0] for r in data_list])
+
+    data_for_h = active_database.build_data_for_hash(parameters, window, function, args)
+
+    if event_window is False:
+        if event_return == "index":
+            pos, neg = function(list(values_list), list(window_opentimes), open_times)
+            corresponding_opentime = pos[0]
+            results =[(1, i for i in corresponding_opentime)]
+            active_database.add_calculated_event(results, name, json_para, function_name=function.__name__, data_for_h=data_for_h)
+
+            corresponding_opentime = neg[0]
+            results = [(-1, i for i in corresponding_opentime)]
+            active_database.add_calculated_event(results=results, name=name, json_para=json_para, function_name=function.__name__, data_for_h=data_for_h)

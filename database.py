@@ -3,9 +3,9 @@ import json as js
 import hashlib
 
 def column_exists(cursor, table, column):
-    l = cursor.execute(f"1table_info({table})").fetchall()
-    l = [r[1] for r in l]
-    return column in l
+    rows = cursor.execute(f"PRAGMA table_info({table})").fetchall()
+    cols = [r[1] for r in rows]
+    return column in cols
 
 class MarketLabDataBase:
 
@@ -14,6 +14,73 @@ class MarketLabDataBase:
         self.conn = sqlite3.connect(self.name)
         self.cursor = self.conn.cursor()
 
+    def create_database(self, symbol, timeframe):
+        self.cursor.execute("""
+                CREATE TABLE IF NOT EXISTS candles(
+                    open_time INTEGER PRIMARY KEY,
+                    open REAL,
+                    high REAL,
+                    low REAL,
+                    close REAL,
+                    volume REAL, 
+                    close_time REAL,
+                    quote_asset_vol REAL, 
+                    number_of_trades REAL,
+                    taker_buy_base_asset_volume REAL,
+                    taker_buy_quote_asset_volume REAL)""")
+        
+        self.cursor.execute("""
+                CREATE TABLE IF NOT EXISTS status(
+                    open_time INTEGER PRIMARY KEY)""")
+        
+        self.cursor.execute("""CREATE TABLE IF NOT EXISTS database_metadata(for_marketlab INTEGER,
+        symbol TEXT,
+        timeframe TEXT,
+        custom_module TEXT PRIMARY KEY,
+        custom_events_dict_name TEXT,
+        custom_indicators_dict_name TEXT)""")
+
+        self.database_commit()
+
+        self.cursor.execute("""
+                INSERT INTO database_metadata(
+                symbol,
+                timeframe,
+                for_marketlab)
+                VALUES (?, ?, ?)
+        """, (symbol, timeframe, 1))
+
+        self.cursor.execute("""CREATE TABLE IF NOT EXISTS indicators_metadata(indicator_name TEXT PRIMARY KEY, 
+        function_name TEXT, 
+        parameters TEXT,
+        hash TEXT)""")
+
+        self.cursor.execute("""CREATE TABLE IF NOT EXISTS events_metadata(event_name TEXT PRIMARY KEY, 
+        function_name TEXT, 
+        parameters TEXT,
+        hash TEXT)""")
+        self.database_commit()
+
+        values = ["open_time", 
+                    "open", 
+                    "high", 
+                    "low", 
+                    "close", 
+                    "volume", 
+                    "close_time", 
+                    "quote_asset_vol", 
+                    "number_of_trades", 
+                    "taker_buy_base_asset_volume", 
+                    "taker_buy_quote_asset_volume"
+                    ]
+
+        for i in values:
+            data_for_h = self.build_data_for_hash(i, 1, i, 0)
+            h = self.calculate_hash(data_for_h)
+            self.cursor.execute("""INSERT INTO indicators_metadata (function_name, parameters, indicator_name, hash) VALUES (?, ?, ?, ?)""",
+                                (i, i, i, h))
+            self.database_commit()
+        
     def get_symbol(self):
         row = self.cursor.execute("""SELECT symbol FROM database_metadata""").fetchone()[0]
         return row
@@ -22,23 +89,118 @@ class MarketLabDataBase:
         row = self.cursor.execute("""SELECT timeframe FROM database_metadata""").fetchone()[0]
         return row
         
-    def add_column(self, column, table):
-        self.cursor.execute(f"""
-        ALTER TABLE {table}
-        ADD COLUMN {column}""")
+    def add_column(self, column, table, column_type="REAL"):
+        safe_table = table.strip()
+        safe_column = column.strip()
+
+        if not safe_table or not safe_column:
+            raise ValueError("Table and column names must be non-empty.")
+
+        # Avoid adding a column that already exists.
+        if self.column_exists(safe_table, safe_column):
+            return
+
+        # Quote identifiers to avoid SQL syntax errors for valid names.
+        self.cursor.execute(
+            f'ALTER TABLE "{safe_table}" ADD COLUMN "{safe_column}" {column_type}'
+        )
         self.conn.commit()
 
     def drop_column(self, column, table):
-        self.cursor.execute(f"""
-        ALTER TABLE {table}
-        DROP COLUMN {column}""")
-        self.conn.commit()
+        # Implement DROP COLUMN by rebuilding the table without the column.
+        # This follows the documented SQLite pattern and tries to be compatible
+        # with a wide range of SQLite versions (avoids using ALTER TABLE DROP COLUMN).
+        if not table or not column:
+            raise ValueError("table and column must be provided")
+
+        # Ensure column exists
+        self.cursor.execute(f"PRAGMA table_info({table})")
+        cols_info = self.cursor.fetchall()
+        cols = [c[1] for c in cols_info]
+
+        if column not in cols:
+            # nothing to do
+            return
+
+        keep_cols = [c for c in cols if c != column]
+
+        if not keep_cols:
+            raise ValueError("Cannot drop the only column in the table")
+
+        # Get original CREATE TABLE statement
+        row = self.cursor.execute("SELECT sql FROM sqlite_master WHERE type='table' AND name=?", (table,)).fetchone()
+        if not row:
+            raise RuntimeError(f"Table {table} does not exist in sqlite_master")
+        create_sql = row[0]
+
+        # Build column definitions for the new table using PRAGMA info.
+        col_defs = []
+        pk_cols = []
+        for cid, name, ctype, notnull, dflt_value, pk in cols_info:
+            if name == column:
+                continue
+            part = f'"{name}" {ctype}' if ctype else f'"{name}"'
+            if notnull:
+                part += ' NOT NULL'
+            if dflt_value is not None:
+                part += f' DEFAULT {dflt_value}'
+            col_defs.append(part)
+            if pk:
+                pk_cols.append(name)
+
+        # If primary key is composite or single, preserve it in table definition.
+        pk_clause = ''
+        if pk_cols:
+            pk_clause = f', PRIMARY KEY ({", ".join(["\""+c+"\"" for c in pk_cols])})'
+
+        tmp_table = f"{table}__rebuild"
+
+        try:
+            # Use a transaction to ensure atomicity
+            self.cursor.execute("BEGIN")
+
+            # Create new table
+            create_new = f'CREATE TABLE "{tmp_table}" ({", ".join(col_defs)}{pk_clause})'
+            self.cursor.execute(create_new)
+
+            # Copy data
+            cols_csv = ", ".join([f'"{c}"' for c in keep_cols])
+            insert_sql = f'INSERT INTO "{tmp_table}" ({cols_csv}) SELECT {cols_csv} FROM "{table}"'
+            self.cursor.execute(insert_sql)
+
+            # Drop old table
+            self.cursor.execute(f'DROP TABLE "{table}"')
+
+            # Rename new table
+            self.cursor.execute(f'ALTER TABLE "{tmp_table}" RENAME TO "{table}"')
+
+            # Recreate indices and triggers if any (copy CREATE statements from sqlite_master)
+            # Collect index/trigger create SQL for the original table
+            objs = self.cursor.execute("SELECT type, name, sql FROM sqlite_master WHERE tbl_name = ? AND sql NOT NULL", (table,)).fetchall()
+            # Note: after DROP TABLE and RENAME, sqlite_master entries for indices/triggers are removed.
+            # Recreate them using stored SQL but ensure the target table name matches.
+            for typ, name, sql in objs:
+                # Some SQL may include the old table name; most will already reference it.
+                try:
+                    self.cursor.execute(sql)
+                except sqlite3.OperationalError:
+                    # If recreate fails, ignore and continue — manual migration may be needed.
+                    pass
+
+            self.conn.commit()
+        except Exception:
+            # Roll back on error and remove temp table if present
+            try:
+                self.cursor.execute("ROLLBACK")
+            except Exception:
+                pass
+            raise
 
     def database_commit(self):
         self.conn.commit()
 
-    def get_last_timestamp(self, table, column):
-        start_timestamp = self.cursor.execute(f"""SELECT MAX(open_time) FROM {table} WHERE {column} IS NOT NULL""").fetchone()[0]
+    def get_last_timestamp(self):
+        start_timestamp = self.cursor.execute(f"""SELECT MAX(open_time) FROM candles""").fetchone()[0]
         print(start_timestamp)
         return start_timestamp
 
@@ -62,9 +224,9 @@ class MarketLabDataBase:
         json_para = js.dumps(parameters)
         
         cursor.executemany(f"""
-        UPDATE candles
-        SET {name} = ?
-        WHERE open_time = ?
+            UPDATE candles
+            SET "{name}" = ?
+            WHERE open_time = ?
     """, results)
 
         cursor.execute(f"""
@@ -80,9 +242,9 @@ class MarketLabDataBase:
         json_para = js.dumps(parameters)
         
         cursor.executemany(f"""
-        UPDATE status
-        SET {name} = ?
-        WHERE open_time = ?
+            UPDATE status
+            SET "{name}" = ?
+            WHERE open_time = ?
     """, results)
 
         cursor.execute(f"""
@@ -92,7 +254,7 @@ class MarketLabDataBase:
 
         self.conn.commit()
 
-    def get_data(self, table, column):
+    def get_data_by_open_time(self, table, column):
         cursor = self.cursor
 
         rows = cursor.execute(f"""
@@ -100,6 +262,15 @@ class MarketLabDataBase:
                 FROM {table}
                 ORDER BY open_time
     """).fetchall()
+        data = [r[0] for r in rows]
+        return data
+
+    def get_data(self, table, column):
+        cursor = self.cursor
+        rows = cursor.execute(f"""
+                SELECT {column}
+                FROM {table}
+               """).fetchall()
         data = [r[0] for r in rows]
         return data
     
@@ -115,17 +286,23 @@ class MarketLabDataBase:
         data = [r[0] for r in rows]
         return data
 
-    def get_data_where_a_equal_b(self, tables, column, value, column_where):
-        r = self.cursor.execute("SELECT {column} FROM {table} WHERE {column_where} = {value}").fetchone()[0]
+    def get_data_where_col_equal_b(self, column, table, where, value):
+        r = self.cursor.execute(f"SELECT {column} FROM {table} WHERE {where} = ?", (value,)).fetchone()[0]
         return r
+
+    def get_hash_list(self) -> list:
+        r = self.cursor.execute("""SELECT hash FROM indicators_metadata""").fetchall()
+        r = [l[0] for l in r]
+        print(r)
+        return r 
 
     def get_hash_indic(self) -> list:
         r = self.cursor.execute("""SELECT hash FROM indicators_metadata""").fetchall()
         r = [l[0] for l in r]
         return r 
 
-    def get_hash_event(self) -> list:
-        r = self.cursor.execute("""SELECT hash FROM indicators_metadata""").fetchall()
+    def get_hash_event(self):
+        r = self.cursor.execute("""SELECT hash FROM event_metadata""").fetchall()
         r = [l[0] for l in r]
         return r 
 
@@ -140,57 +317,53 @@ class MarketLabDataBase:
 
         return rows
 
+    def get_name_corres_to_indic_hash(self, h):
+        name = self.cursor.execute(f"SELECT indicator_name FROM indicators_metadata WHERE hash = ?", (h,)).fetchone()[0]
+        return name
+
+    def get_last_calculated_timestamp(self, table, column):
+        last = self.cursor.execute(f"SELECT MAX(open_time) FROM {table} WHERE {column} IS NOT NULL").fetchone()[0]
+        return last
+
+    def get_custom_module(self):
+        modules = self.cursor.execute("SELECT custom_module FROM database_metadata").fetchall()
+        modules = [r[0] for r in modules]
+        return modules
+
+    def get_custom_indic_dict_name(self, module):
+        name = self.cursor.execute("SELECT custom_indicators_dict_name FROM database_metadata WHERE custom_module = ?", (module,)).fetchone()[0]
+        return name
+
+    def get_custom_indic_dict_name(self, module):
+        name = self.cursor.execute("SELECT custom_events_dict_name FROM database_metadata WHERE custom_module = ?", (module,)).fetchone()[0]
+        return name
+
     def calculate_hash(self, data):
         h = hashlib.sha256(data.encode()).hexdigest()
         return h
 
-    def build_data_for_hash(self, parameters: list, window: int, f: function):
-        parameters.append(str(window))
-        parameters.append(f.__name__)
-        return str(parameters)
+    def build_data_for_hash(self, parameters: list, window: int, f, args):
 
-    def create_database(self, symbol, timeframe):
+        if args:
+            if type(args) == tuple:
+                args_list = args[0]
+            args_list = list(args)
+            args_list = [str(r) for r in args_list]
+            if args is int:
+                args_list = [str(args)]
+        else:
+            args_list = ["0"]
 
-        self.cursor.execute("""
-                CREATE TABLE IF NOT EXISTS candles(
-                    open_time INTEGER PRIMARY KEY,
-                    open REAL,
-                    high REAL,
-                    low REAL,
-                    close REAL,
-                    volume REAL, 
-                    close_time REAL,
-                    quote_asset_vol REAL, 
-                    number_of_trades REAL,
-                    taker_buy_base_asset_volume REAL,
-                    taker_buy_quote_asset_volume REAL)""")
-        
-        self.cursor.execute("""
-                CREATE TABLE IF NOT EXISTS status(
-                    open_time INTEGER PRIMARY KEY)""")
-        
-        self.cursor.execute("""CREATE TABLE IF NOT EXISTS database_metadata(for_marketlab INTEGER,
-        symbol TEXT,
-        timeframe TEXT)""")
+        if type(f) != str:
+            f_name = f.__name__
+        else:
+            f_name = f
 
-        self.database_commit()
+        if type(parameters) != list:
+            parameters = [parameters]
 
-        self.cursor.execute("""
-                INSERT INTO database_metadata(symbol, timeframe, for_marketlab)
-                VALUES (?, ?, ?)
-        """, (symbol, timeframe, 1))
-
-        self.cursor.execute("""CREATE TABLE IF NOT EXISTS indicators_metadata(indicator_name TEXT PRIMARY KEY, 
-        function_name TEXT, 
-        parameters TEXT,
-        hash TEXT)""")
-
-        self.cursor.execute("""CREATE TABLE IF NOT EXISTS events_metadata(event_name TEXT PRIMARY KEY, 
-        function_name TEXT, 
-        parameters TEXT,
-        hash TEXT)""")
-
-        self.database_commit()
+        hash = parameters + args_list + [str(window), f_name]
+        return "-".join(hash)
 
     def delete_values(self, table, name, value):
         self.cursor.execute(f"""DELETE FROM {table} WHERE {value} = ?""", (name, ))
@@ -213,9 +386,9 @@ class MarketLabDataBase:
         h = self.calculate_hash(data_for_h)
 
         self.cursor.executemany(f"""
-        UPDATE candles
-        SET {name} = ?
-        WHERE open_time = ?
+         UPDATE candles
+         SET "{name}" = ?
+         WHERE open_time = ?
     """, results)
 
         self.cursor.execute(f"""
@@ -224,21 +397,18 @@ class MarketLabDataBase:
 """, (name, function_name, json_para, h))
         self.database_commit()
 
-    def add_calculated_event(self, results: list, name: str, json_para, function_name):
-        para_dict = js.loads(json_para)
-        data_for_h =  para_dict | {"f" : function_name}
-        h = self.calculate_hash(data_for_h)
+    def add_calculated_event(self, results: list, name: str, json_para, function_name, data_for_h):
 
         self.cursor.executemany(f"""
-        UPDATE status
-        SET {name} = ?
-        WHERE open_time = ?
+         UPDATE status
+         SET "{name}" = ?
+         WHERE open_time = ?
     """, results)
 
         self.cursor.execute(f"""
         INSERT INTO events_metadata (event_name, function_name, parameters, hash)
         VALUES (?, ?, ?, ?)
-""", (name, function_name, json_para, h))
+""", (name, function_name, json_para, data_for_h))
 
         self.database_commit()
 
@@ -300,6 +470,7 @@ class MarketLabDataBase:
                         WHERE {column} IS NOT NULL""").fetchone()[0]
         return nb
 
+
 class MarketLabRessources:
 
     def __init__(self, dictionary_indic: dict, dictionary_event):
@@ -307,27 +478,35 @@ class MarketLabRessources:
         self.dictionary_event = dictionary_event
 
     def get_indicator_nb_parameters(self, name: str) -> int:
-        nb = self.dictionary_indic[name]
-        nb = nb["nb"]
-        return nb
+        nb = self.get_indicator_recommended_parameters(name)
+        return len(nb)
 
     def get_indicator_recommended_parameters(self, name: str) -> list:
-        r = self.dictionary_indic[name]
-        r = r["r"]
-        r = [l[0] for l in r]
-        return r
+        try:
+            r = self.dictionary_indic[name]
+            r = r["r"]
+            r = [l[0] for l in r]
+            return r
+        except IndexError:
+            return None
 
     def get_indicator_prompt(self, name: str) -> list:
-        r = self.dictionary_indic[name]
-        r = r["r"]
-        r = [l[1] for l in r]
-        return r
+        try:
+            r = self.dictionary_indic[name]
+            r = r["r"]
+            r = [l[1] for l in r]
+            return r
+        except IndexError:
+            return None
 
     def get_indicator_prompt_verification(self, name: str) ->list:
-        r = self.dictionary_indic[name]
-        r = r["r"]
-        r = [l[2] for l in r]
-        return r
+        try:
+            r = self.dictionary_indic[name]
+            r = r["r"]
+            r = [l[2] for l in r]
+            return r
+        except IndexError:
+            return None
 
     def get_indicator_type(self, name: str) -> str:
         t = self.dictionary_indic[name]
@@ -340,24 +519,86 @@ class MarketLabRessources:
         return f
 
     def get_indicator_forced_parameters(self, name: str):
-        fp = self.dictionary_indic[name]
-        fp = fp["fp"]
-        if len(fp) == 0:
+        try:
+            fp = self.dictionary_indic[name]
+            fp = fp["fp"]
+            if not fp:
+                return None
+            fp = [r[0] for r in fp]
+            return fp
+        except IndexError:
             return None
-        fp = [r[0] for r in fp]
-        return fp
 
     def get_indicator_index_forced_parameter(self, name):
-        fp = self.dictionary_indic[name]
-        fp = fp["fp"]
-        if len(fp) == 0:
+        try:
+            fp = self.dictionary_indic[name]
+            fp = fp["fp"]
+            if not fp:
+                return None
+            fp = [r[1] for r in fp]
+            return fp
+        except IndexError:
             return None
-        fp = [r[1] for r in fp]
-        return fp
+
+    def get_indicator_hash_fp(self, name):
+        h = self.dictionary_indic[name]
+        h = h["fp"]
+        if len(h) == 0:
+            return None
+        try:
+            h = [r[2] for r in h]
+            return h
+        except IndexError:
+            return None
+
+    def get_indicator_window_bool(self, name):
+        w = self.dictionary_indic[name]
+        w = w["w"]
+        return w[0]
+
+    def get_indicator_window_value(self, name):
+        w = self.dictionary_indic[name]
+        w = w["w"]
+        return w[1]
+
+    def get_indicator_args(self, name):
+        try:
+            args = self.dictionary_indic[name]
+            args = args["args"]
+            args = [r[0] for r in args]
+            return args
+        except KeyError:
+            return None
+
+    def get_indicator_args_prompt(self, name):
+        try:
+            args = self.dictionary_indic[name]
+            args = args["args"]
+            args = [r[1] for r in args]
+            return args
+        except KeyError:
+            return None
+
+    def get_indicator_args_verification(self, name):
+        try:
+            args = self.dictionary_indic[name]
+            args = args["args"]
+            args = [r[2] for r in args]
+            return args
+        except KeyError:
+            return None
+
+    def get_indicator_return(self, name):
+        r = self.dictionary_indic[name]
+        r = r["return"]
+        return r
 
     def get_indicator_list(self) -> list:
         d = self.dictionary_indic.keys()
         return list(d)
+
+
+
 
     def get_event_nb_parameters(self, name: str) -> int:
         nb = self.dictionary_event[name]
@@ -374,7 +615,7 @@ class MarketLabRessources:
         t = self.dictionary_event[name]["t"]
         return t
 
-    def get_event_dict(self):
+    def get_event_list(self):
         d = self.dictionary_event.keys()
         return d
 
@@ -407,10 +648,41 @@ class MarketLabRessources:
         fp = [r[1] for r in fp]
         return fp
 
+    def get_event_args(self, name):
+        try:
+            args_list = self.dictionary_event[name]["args"]
+            args_list = [r[0] for r in args_list]
+            return args_list
+        except IndexError:
+            return None
+
+    def get_event_args_prompt(self, name):
+        try:
+            args_list = self.dictionary_event[name]["args"]
+            args_list = [r[1] for r in args_list]
+            return args_list
+        except IndexError:
+            return None
+
+    def get_event_args_verif(self, name):
+        try:
+            args_list = self.dictionary_event[name]["args"]
+            args_list = [r[2] for r in args_list]
+            return args_list
+        except IndexError:
+            return None
+
+    def get_event_window_bool(self, name):
+        w = self.dictionary_event[name]["w"][0]
+        return w
+
+    def get_event_window_value(self, name):
+        w = self.dictionary_event[name]["w"][1]
+        return w
+
     def add_indicator(self, ressources: dict, root_dict: dict):
 
         name = ressources["name"]   
-        nb = ressources["nb"]       # nb of parameters
         r = ressources["r"]         # recommended parameters
         f = ressources["f"]         # function
         t = ressources["t"]         # type (custom or general_app)
@@ -421,7 +693,6 @@ class MarketLabRessources:
                                     #                                          (para_n: str, prompt: str, validation: function lambda)]}
         root_dict = ressources | root_dict
         return root_dict
-
 
     def add_multiple_indicators(self, dictionary: dict, root_dict: dict):
         keys_list = dictionary.keys()
@@ -444,7 +715,6 @@ class MarketLabRessources:
     def create_ressources(self, nb: int, r: list, f: function, t: str) -> dict:
         ressources = {
             "name" : f.__name__,
-            "nb" : nb,
             "r" : r,
             "f" : f,
             "t" : t, 
