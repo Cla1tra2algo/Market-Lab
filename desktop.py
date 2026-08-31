@@ -125,7 +125,8 @@ while True :
                        ressources=ressources, 
                        err_color=err_color, 
                        config=style, 
-                       indications_color=indications_color)
+                       indications_color=indications_color,
+                       pointer=pointer)
 
             res = skip(pointer, config=style, action="🎉 Calculate Events")
             turn_page(active_database, logo, logo_color, active_color=active_file)
@@ -189,7 +190,7 @@ while True :
                     ressources=ressources,
                     pointer=pointer,
                     err_color=err_color,
-                    custom_indic_dict=custom_indicator_dict,
+                    custom_indicator_dict=custom_indicator_dict,
                     custom_event_dict=custom_event_dict,
                     config=style,
                     indications_color=indications_color

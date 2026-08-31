@@ -179,12 +179,23 @@ class MarketLabDataBase:
             objs = self.cursor.execute("SELECT type, name, sql FROM sqlite_master WHERE tbl_name = ? AND sql NOT NULL", (table,)).fetchall()
             # Note: after DROP TABLE and RENAME, sqlite_master entries for indices/triggers are removed.
             # Recreate them using stored SQL but ensure the target table name matches.
+            recreate_errors = []
             for typ, name, sql in objs:
-                # Some SQL may include the old table name; most will already reference it.
+                if not sql:
+                    continue
                 try:
-                    self.cursor.execute(sql)
-                except sqlite3.OperationalError:
-                    # If recreate fails, ignore and continue — manual migration may be needed.
+                    # Attempt to replace old table name occurrences with the new table name
+                    adjusted_sql = sql.replace(f'"{table}"', f'"{table}"')
+                    self.cursor.execute(adjusted_sql)
+                except sqlite3.OperationalError as e:
+                    recreate_errors.append((name, str(e)))
+
+            if recreate_errors:
+                # Log recreate failures into a lightweight table so caller can inspect
+                try:
+                    self.cursor.execute("CREATE TABLE IF NOT EXISTS migration_logs(name TEXT, error TEXT)")
+                    self.cursor.executemany("INSERT INTO migration_logs(name, error) VALUES (?, ?)", recreate_errors)
+                except Exception:
                     pass
 
             self.conn.commit()
@@ -321,6 +332,10 @@ class MarketLabDataBase:
         name = self.cursor.execute(f"SELECT indicator_name FROM indicators_metadata WHERE hash = ?", (h,)).fetchone()[0]
         return name
 
+    def get_name_corres_to_event_hash(self, h):
+        name = self.cursor.execute(f"SELECT event_name FROM events_metadata WHERE hash = ?", (h,)).fetchone()[0]
+        return name
+
     def get_last_calculated_timestamp(self, table, column):
         last = self.cursor.execute(f"SELECT MAX(open_time) FROM {table} WHERE {column} IS NOT NULL").fetchone()[0]
         return last
@@ -381,6 +396,7 @@ class MarketLabDataBase:
         self.cursor.execute(
             "INSERT OR IGNORE INTO status (open_time) VALUES (?)", (open_time,))
 
+
     def add_calculated_indicator(self, results: list, name: str, json_para, function_name, data_for_h):
 
         h = self.calculate_hash(data_for_h)
@@ -399,6 +415,8 @@ class MarketLabDataBase:
 
     def add_calculated_event(self, results: list, name: str, json_para, function_name, data_for_h):
 
+        h = self.calculate_hash(data_for_h)
+
         self.cursor.executemany(f"""
          UPDATE status
          SET "{name}" = ?
@@ -408,7 +426,7 @@ class MarketLabDataBase:
         self.cursor.execute(f"""
         INSERT INTO events_metadata (event_name, function_name, parameters, hash)
         VALUES (?, ?, ?, ?)
-""", (name, function_name, json_para, data_for_h))
+""", (name, function_name, json_para, h))
 
         self.database_commit()
 
@@ -599,7 +617,6 @@ class MarketLabRessources:
 
 
 
-
     def get_event_nb_parameters(self, name: str) -> int:
         nb = self.dictionary_event[name]
         nb = nb["nb"]
@@ -617,7 +634,7 @@ class MarketLabRessources:
 
     def get_event_list(self):
         d = self.dictionary_event.keys()
-        return d
+        return list(d)
 
     def get_event_prompt(self, name):
         r = self.dictionary_event[name]
@@ -679,6 +696,12 @@ class MarketLabRessources:
     def get_event_window_value(self, name):
         w = self.dictionary_event[name]["w"][1]
         return w
+
+    def get_event_return(self, name):
+        r = self.dictionary_event[name]
+        return r["return"]
+
+
 
     def add_indicator(self, ressources: dict, root_dict: dict):
 

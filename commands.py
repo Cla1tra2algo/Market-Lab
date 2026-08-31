@@ -13,6 +13,14 @@ from importlib.util import module_from_spec, spec_from_file_location
 from inspect import signature
 
 from validation_of_user_entries import *
+from validation_of_user_entries import validate_identifier as _validate_identifier
+
+
+def _identifier_is_valid(value):
+    try:
+        return bool(_validate_identifier(value))
+    except Exception:
+        return False
 
 from datetime import *
 
@@ -238,8 +246,10 @@ def window_selection(active_database: MarketLabDataBase, config, err_color, root
     if window_bool is False:
         if window_value == "all":
             window = x
+            return window, root_name
         else: 
             window = window_value
+            return window, root_name
 
     else:
         while True:
@@ -593,7 +603,6 @@ def indicator_parameters_custom_indic(nb_parameters: int,
 
     return parameters
 
-
 def window_series(config, err_color):
     window_series = (None, None, None)
     while True :
@@ -726,14 +735,13 @@ def calculate_indic(active_database: MarketLabDataBase,
     nb_para          = ressources.get_indicator_nb_parameters(name)
     f                = ressources.get_indicator_function(name)
     fp               = ressources.get_indicator_forced_parameters(name)
-    if fp is not None:
-        index_fp = ressources.get_indicator_index_forced_parameter(name)
-    else:
-        index_fp = None
+    index_fp         = ressources.get_indicator_index_forced_parameter(name)
     fp_h             = ressources.get_indicator_hash_fp(name)
 
     window_bool = ressources.get_indicator_window_bool(name)
     window_value = ressources.get_indicator_window_value(name)
+    if window_value == "all":
+        window_value = active_database.count("candles", "open_time")
 
     indicator_args = ressources.get_indicator_args(name)
     indicator_args_prompt = ressources.get_indicator_args_prompt(name)
@@ -788,6 +796,13 @@ def calculate_indic(active_database: MarketLabDataBase,
     questionary.print(root_name, style=indications_color)
 
 # ------------------------------
+
+    if window_bool is False:
+        if args_list is None or args_list == 0:
+            values = general_application(active_database, root_name, f, window_value, parameters, indicator_return)
+        else:
+            values = general_application(active_database, root_name, f, window_value, parameters, indicator_return, args_list)
+        return values
 
     res_serie = questionary.select("Do you want to compute a series of indicators with different window sizes?", ["Single indicator", "Series of indicators"], pointer=pointer, style=config).ask()
 
@@ -906,15 +921,27 @@ def calculate_indic(active_database: MarketLabDataBase,
                                         config=config,
                                         pointer=pointer)
 
-            compute_series(active_database=active_database,
-                           ressources=ressources,
-                           name=name_copy,
-                           name_series=name_series_,
-                           window_series=series,
-                           parameters=parameters,
-                           indic_function=f,
-                           index=None,
-                           indicator_return=indicator_return)
+            if args_list:
+                compute_series(active_database=active_database,
+                            ressources=ressources,
+                            name=name_copy,
+                            name_series=name_series_,
+                            window_series=series,
+                            parameters=parameters,
+                            indic_function=f,
+                            index=None,
+                            indicator_return=indicator_return,
+                            args=args_list)
+            else:
+                compute_series(active_database=active_database,
+                            ressources=ressources,
+                            name=name_copy,
+                            name_series=name_series_,
+                            window_series=series,
+                            parameters=parameters,
+                            indic_function=f,
+                            index=None,
+                            indicator_return=indicator_return)                
 
         # CUSTOM ----------------------
 
@@ -974,11 +1001,11 @@ def event_parameters_genapp(nb_para: int, existing_parameters: list, config, err
     for i in range(nb_para):
         while True:
             parameter = questionary.autocomplete(f"{prompts[i]}", choices=existing_parameters, style=config).ask()
-            validation, err = verifications[i](parameters, existing_parameters)
+            validation, err = verifications[i](parameter, existing_parameters)
             if validation is True:
                 break
             else:
-                questionary.print(err[i], style=err_color)
+                questionary.print(err, style=err_color)
 
         parameters.append(parameter)
 
@@ -1008,23 +1035,39 @@ def event_arg(args, args_verification, args_prompt, config, err_color):
 
     return args_list
 
+def search_for_event_hash(active_database: MarketLabDataBase, h, h_list, config, indications_color, name, pointer):
+    if h in h_list:
+        n = active_database.get_name_corres_to_event_hash(h=h)
+        questionary.print(f"{n} already uses the exact same parameters you choose.", style=indications_color)
+        choices=[f"Replace {n}", f"Cancel {name} calculation", f"Calculate {name} anyway"]
+        res = questionary.select(f"Do you want to replace {n} ?", choices=choices, pointer=pointer, style=config).ask()
+
+        if res == choices[0]:
+            return True, True, n
+        elif res == choices[2]:
+            return True, False, None
+        else:
+            return False, False, False
+
+    else:
+        return None, None, None
 
 def calculate_event(active_database: MarketLabDataBase, 
                     ressources: MarketLabRessources, 
-                    err_color, config, indications_color):
+                    err_color, config, indications_color,
+                    pointer):
 
     display_title("🎉 Calculate Events", style="fg:blue")
 
     cursor              = active_database.cursor
-    existing_parameters = active_database.get_columns("candles").remove("open_time")
-
-    event_dict = ressources.get_event_dict()
-    event_list = event_dict.keys()
-    event_list = event_list.remove("open_time")
+    existing_parameters = active_database.get_columns("candles")
+    existing_parameters.remove("open_time")
+    event_list = ressources.get_event_list()
 
     
 # EVENT SELECTION
 
+    display_parameters(event_list, indications_color)
     root_name = event_selection(event_list=event_list, err_color=err_color, config=config)
 
     function_type       = ressources.get_event_type(root_name)
@@ -1039,7 +1082,8 @@ def calculate_event(active_database: MarketLabDataBase,
 
     args = ressources.get_event_args(root_name)
     args_prompt = ressources.get_event_args_prompt(root_name)
-    args_verifications = ressources.get_event_args_verif(name)
+    args_verifications = ressources.get_event_args_verif(root_name)
+    event_return = ressources.get_event_return(root_name)
 
 # CUSTOM EVENTS
 
@@ -1110,7 +1154,9 @@ def calculate_event(active_database: MarketLabDataBase,
         parameters = event_parameters_genapp(nb_para=nb_parameters, 
                                              existing_parameters=existing_parameters, 
                                              config=config, 
-                                             err_color=err_color)
+                                             err_color=err_color,
+                                             prompts=event_prompt,
+                                             verifications=prompt_verification)
 
         questionary.print(f"Selected parameters: {parameters}", style="fg:lightblue")
         
@@ -1129,9 +1175,16 @@ def calculate_event(active_database: MarketLabDataBase,
 
 # WINDOW SELECTION
 
-        window, root_name = window_selection(active_database=active_database, config=config, err_color=err_color, root_name=root_name)
+        
+        window, root_name = window_selection(active_database=active_database, 
+                                             config=config, 
+                                             err_color=err_color, 
+                                             root_name=root_name, 
+                                             window_bool=window_bool, 
+                                             window_value=window_val)
 
-        validation, err = validate_name(active_database=active_database, name=root_name, table="candles")
+        validation, err = validate_name(active_database=active_database, name=root_name, table="status")
+
         if validation is False:
             questionary.print(f"{err}", style=err_color)
             validation, root_name = redefine_name(active_database=active_database, 
@@ -1139,16 +1192,19 @@ def calculate_event(active_database: MarketLabDataBase,
                             config=config, 
                             err_color=err_color)
         if root_name:
-            para_dict = js.dumps(parameters)
-            data_for_h =  para_dict | {"f" : f.__name__}
+            data_for_h = active_database.build_data_for_hash(parameters, window, f, args_list)
             h = active_database.calculate_hash(data_for_h)
             hash_list = active_database.get_data("events_metadata", "hash")
+
+
 
             calculate, remplace, n = search_for_indic_hash(active_database=active_database, 
                                                   h=h, 
                                                   h_list=hash_list,
-                                                  type="event",
-                                                  name=root_name)
+                                                  name=root_name,
+                                                  config=config, 
+                                                  indications_color=indications_color, 
+                                                  pointer=pointer)
 
             if calculate is False:
                 return 
@@ -1157,15 +1213,17 @@ def calculate_event(active_database: MarketLabDataBase,
                     active_database.drop_column(n, "candles")
                 except sqlite3.OperationalError:
                     pass
-                active_database.delete_values("event_metadata", n, value="indicator_name")
+                active_database.delete_values("event_metadata", n, value="event_name")
 
             ganeral_event_application(active_database=active_database, 
                                       name=root_name, 
-                                      function=f, 
+                                      f=f, 
                                       window=window, 
-                                      parameters=parameters)
+                                      parameters=parameters,
+                                      args=args_list,
+                                      event_return=event_return)
             
-            questionary.print("Event calculated.")
+            questionary.print(f"{root_name} calculated.", style=indications_color)
 
         else:
             return
@@ -1297,7 +1355,8 @@ def plot_indic(active_database: MarketLabDataBase, err_color, pointer, config, i
     display_title("✏️  Plot", style="fg:blue")
 
     existing_values = active_database.get_columns("candles")
-    existing_status = active_database.get_columns("status").remove("open_time")
+    existing_status = active_database.get_columns("status")
+    existing_status.remove("open_time")
 
 
     
@@ -1310,9 +1369,9 @@ def plot_indic(active_database: MarketLabDataBase, err_color, pointer, config, i
                               indications_color=indications_color)
 
    
-    rep = questionary.select("Do you want to plot a status?", choices=["Plot a satuts", "No"], pointer=pointer, style=config).ask()
+    rep = questionary.select("Do you want to plot a status?", choices=["Plot a status", "No"], pointer=pointer, style=config).ask()
 
-    if rep == "Yes":
+    if rep == "Plot a status":
         display_parameters(existing_status, color=indications_color)
 
         if not existing_status:
@@ -1577,6 +1636,7 @@ def manage_custom_indicators_and_events(active_database: MarketLabDataBase,
     
     rep = questionary.select("Actions : ", ["Create custom_indicators.py", 
                                             "List available custom indicators and events",
+                                            "Register custom module",
                                             "Reload custom indicators",
                                             "Back to main menu"], pointer=pointer, style=config).ask()
 
@@ -1629,6 +1689,41 @@ def manage_custom_indicators_and_events(active_database: MarketLabDataBase,
 
         res = questionary.select("", ["Ok"], pointer=pointer, style=config).ask()
 
+        return custom_indicator_dict, custom_event_dict
+
+    if rep == "Register custom module":
+        while True:
+            file = questionary.path("Module file (.py): ", default=str(CUSTOM_FILE.name), style=config).ask()
+            validation, err = validate_custom_file(file)
+            if validation is True:
+                break
+            else:
+                questionary.print(f"{err}", style=err_color)
+
+        indic_name = questionary.text("Indicators dict name (leave empty to skip): ", default="indicator_dict", style=config).ask()
+        event_name = questionary.text("Events dict name (leave empty to skip): ", default="event_dict", style=config).ask()
+
+        if indic_name == "":
+            indic_name = None
+        if event_name == "":
+            event_name = None
+
+        ok, msg = register_custom_module(active_database, file, indicators_dict_name=indic_name, events_dict_name=event_name)
+        if not ok:
+            questionary.print(f"Registration failed: {msg}", style=err_color)
+            retry = questionary.confirm("Try again?").ask()
+            if retry:
+                return None
+            else:
+                return None
+
+        # Import the dicts into runtime
+        if indic_name:
+            custom_indicator_dict = import_custom_indic(file, indic_name)
+        if event_name:
+            custom_event_dict = import_custom_indic(file, event_name)
+
+        questionary.print("Module registered and synced.", style="fg:green")
         return custom_indicator_dict, custom_event_dict
 
     return None
@@ -1725,17 +1820,18 @@ def take_look(active_database: MarketLabDataBase, ressources: MarketLabRessource
 
     if look == "Status":
 
-        status_dict = active_database.get_columns("sataus").remove("open_time")
+        status_dict = active_database.get_columns("status")#.remove("open_time")
+        status_dict.remove("open_time")
 
         copy = questionary.select("Status:", choices=status_dict, pointer=pointer, style=config).ask()
         nb = active_database.count_disctinc("status", copy)
         
         rows = active_database.get_data("status", copy)
         
-        last_values = [r[0] for r in rows][-8:]
+        last_values = rows[-8:]
 
         start_time = active_database.get_first_timestamp("status", copy)
-        end_time = active_database.get_last_timestamp("status", copy)     
+        end_time = active_database.get_last_timestamp()     
 
         start_timestamp = start_time/1000
         end_timestamp = end_time/1000

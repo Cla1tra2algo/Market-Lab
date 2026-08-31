@@ -18,7 +18,7 @@ def validate_name(active_database: MarketLabDataBase, name: str, table: str):
     if name in existing:
         return False, "❌ This name is already associeted with an indicator"
     
-    elif validate_identifier is False:
+    elif not validate_identifier(name):
         return False, "❌ Choose a name that contain only letters, numbers and underscores, without spaces or special symbols."
 
     else:
@@ -103,7 +103,7 @@ def validate_date(date: dict):
         return False, f"❌ The date you choose is invalid: {e}."
         
     if start_timestamp > datetime.datetime.today().timestamp() * 1000:
-        return False, f"❌ You must choose a past date (today's date is: {database.datetime.today()})"
+        return False, f"❌ You must choose a past date (today's date is: {datetime.datetime.today()})"
 
     else: 
         return True, start_timestamp
@@ -143,7 +143,7 @@ def validate_custom_file(file: str):
     elif CUSTOM_FILE.suffix.lower() != ".py":
         return False, "❌ You must enter a python file (.py)."
     else:
-        return file, CUSTOM_FILE
+        return True, CUSTOM_FILE
 
 def validate_custom_dict_form(custom_dict: dict, model: dict, custom_file):
 

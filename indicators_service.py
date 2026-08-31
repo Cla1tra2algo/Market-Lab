@@ -1,4 +1,4 @@
-import questionary
+
 from database import *
 from validation_of_user_entries import *
 import applications as app
@@ -74,12 +74,12 @@ def general_application(active_database: MarketLabDataBase,
             break
 
         else:
-            results.append((float(func_return), open_times[window+i - 1]))
+            results.append((func_return, open_times[window+i - 1]))
 
         if type(data_s[-1]) != str :
             data_s = np.append(data_s, func_return)
         else:
-            data_s[-1] = func_return
+            data_s[-1] = str(func_return)
         
         print(
             f"computed {name} : {100*(i+1)/(total-window+1):.1f} %                                   ",
@@ -114,7 +114,8 @@ def compute_series(active_database: MarketLabDataBase,
                    parameters: list,
                    indic_function: function,
                    index: int,
-                   indicator_return: str):
+                   indicator_return: str,
+                   *args):
     
     t = ressources.get_indicator_type(name)
 
@@ -135,7 +136,8 @@ def compute_series(active_database: MarketLabDataBase,
                                     function=indic_function, 
                                     window=i, 
                                     parameters=parameters,
-                                    indicator_return=indicator_return)
+                                    indicator_return=indicator_return,
+                                    args=args)
             count += 1
 
     else:
