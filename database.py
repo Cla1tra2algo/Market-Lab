@@ -53,12 +53,16 @@ class MarketLabDataBase:
         self.cursor.execute("""CREATE TABLE IF NOT EXISTS indicators_metadata(indicator_name TEXT PRIMARY KEY, 
         function_name TEXT, 
         parameters TEXT,
-        hash TEXT)""")
+        window INTEGER,
+        hash TEXT,
+        args TEXT)""")
 
         self.cursor.execute("""CREATE TABLE IF NOT EXISTS events_metadata(event_name TEXT PRIMARY KEY, 
         function_name TEXT, 
         parameters TEXT,
-        hash TEXT)""")
+        window INTEGER,
+        hash TEXT,
+        args TEXT)""")
         self.database_commit()
 
         values = ["open_time", 
@@ -212,7 +216,6 @@ class MarketLabDataBase:
 
     def get_last_timestamp(self):
         start_timestamp = self.cursor.execute(f"""SELECT MAX(open_time) FROM candles""").fetchone()[0]
-        print(start_timestamp)
         return start_timestamp
 
     def get_columns(self, table):
@@ -222,7 +225,6 @@ class MarketLabDataBase:
 
     def get_first_timestamp(self, table, column):
         last = self.cursor.execute(f"""SELECT MIN(open_time) FROM {table} WHERE {column} IS NOT NULL""").fetchone()[0]
-        print(last)
         return last
 
     def close_database(self):
@@ -230,38 +232,53 @@ class MarketLabDataBase:
         self.conn.close()
 
     def save_indicator(self, name, results, parameters):
+        """Backwards-compatible helper: write `results` into `candles` and ensure metadata present.
 
+        Parameters:
+        - name: column name to write
+        - results: iterable of (value, open_time)
+        - parameters: parameters object (will be JSON-encoded into metadata)
+        """
         cursor = self.cursor
         json_para = js.dumps(parameters)
-        
+
         cursor.executemany(f"""
             UPDATE candles
             SET "{name}" = ?
             WHERE open_time = ?
-    """, results)
+        """, results)
 
-        cursor.execute(f"""
-            INSERT INTO indicators_metadata (column_name, function_name, parameters)
-            VALUES (?, ?, ?)
-    """, (name, function.__name__, json_para))
+        # metadata: insert if missing. function name unknown here, leave NULL
+        if name not in self.get_data("indicators_metadata", "indicator_name"):
+            try:
+                cursor.execute("""
+                    INSERT INTO indicators_metadata (indicator_name, function_name, parameters)
+                    VALUES (?, ?, ?)
+                """, (name, None, json_para))
+            except Exception:
+                pass
 
         self.conn.commit()
 
     def save_event(self, name, results, parameters):
-
         cursor = self.cursor
         json_para = js.dumps(parameters)
-        
+
         cursor.executemany(f"""
             UPDATE status
             SET "{name}" = ?
             WHERE open_time = ?
-    """, results)
+        """, results)
 
-        cursor.execute(f"""
-            INSERT INTO indicators_metadata (column_name, function_name, parameters)
-            VALUES (?, ?, ?)
-    """, (name, function.__name__, json_para))
+        # metadata: insert if missing
+        if name not in self.get_data("events_metadata", "event_name"):
+            try:
+                cursor.execute("""
+                    INSERT INTO events_metadata (event_name, function_name, parameters)
+                    VALUES (?, ?, ?)
+                """, (name, None, json_para))
+            except Exception:
+                pass
 
         self.conn.commit()
 
@@ -301,6 +318,17 @@ class MarketLabDataBase:
         r = self.cursor.execute(f"SELECT {column} FROM {table} WHERE {where} = ?", (value,)).fetchone()[0]
         return r
 
+
+    def get_data_where_col_INN(self, col1, col_where_inn, table1):
+        r = self.cursor.execute(f"""SELECT {col1} FROM {table1} WHERE {col_where_inn} IS NOT NULL""").fetchall()
+        r = [i[0] for i in r]
+        return r
+
+    def get_data_where_col_IN(self, col1, col_where_in, table1):
+        r = self.cursor.execute(f"""SELECT {col1} FROM {table1} WHERE {col_where_in} IS NULL""").fetchall()
+        r = [i[0] for i in r]
+        return r
+
     def get_hash_list(self) -> list:
         r = self.cursor.execute("""SELECT hash FROM indicators_metadata""").fetchall()
         r = [l[0] for l in r]
@@ -313,7 +341,8 @@ class MarketLabDataBase:
         return r 
 
     def get_hash_event(self):
-        r = self.cursor.execute("""SELECT hash FROM event_metadata""").fetchall()
+        # events metadata table is named 'events_metadata'
+        r = self.cursor.execute("""SELECT hash FROM events_metadata""").fetchall()
         r = [l[0] for l in r]
         return r 
 
@@ -349,7 +378,7 @@ class MarketLabDataBase:
         name = self.cursor.execute("SELECT custom_indicators_dict_name FROM database_metadata WHERE custom_module = ?", (module,)).fetchone()[0]
         return name
 
-    def get_custom_indic_dict_name(self, module):
+    def get_custom_event_dict_name(self, module):
         name = self.cursor.execute("SELECT custom_events_dict_name FROM database_metadata WHERE custom_module = ?", (module,)).fetchone()[0]
         return name
 
@@ -357,7 +386,7 @@ class MarketLabDataBase:
         h = hashlib.sha256(data.encode()).hexdigest()
         return h
 
-    def build_data_for_hash(self, parameters: list, window: int, f, args):
+    def build_data_for_hash(self, parameters: list, window: int, f, *args):
 
         if args:
             if type(args) == tuple:
@@ -396,37 +425,39 @@ class MarketLabDataBase:
         self.cursor.execute(
             "INSERT OR IGNORE INTO status (open_time) VALUES (?)", (open_time,))
 
-
-    def add_calculated_indicator(self, results: list, name: str, json_para, function_name, data_for_h):
-
+    def add_calculated_indicator(self, results: list, name: str, json_para, function_name, data_for_h, json_args, window):
         h = self.calculate_hash(data_for_h)
 
+        # write indicator values for matching open_time rows
         self.cursor.executemany(f"""
          UPDATE candles
          SET "{name}" = ?
          WHERE open_time = ?
-    """, results)
+        """, results)
 
-        self.cursor.execute(f"""
-        INSERT INTO indicators_metadata (indicator_name, function_name, parameters, hash)
-        VALUES (?, ?, ?, ?)
-""", (name, function_name, json_para, h))
-        self.database_commit()
+        # insert or replace metadata for this indicator
+        if name not in self.get_data("indicators_metadata", "indicator_name"):
+            self.cursor.execute(f"""
+            INSERT INTO indicators_metadata (indicator_name, function_name, parameters, hash, args, window)
+            VALUES (?, ?, ?, ?, ?, ?)
+        """, (name, function_name, json_para, h, json_args, window))
+            self.database_commit()
 
-    def add_calculated_event(self, results: list, name: str, json_para, function_name, data_for_h):
-
+    def add_calculated_event(self, results: list, name: str, json_para, function_name, data_for_h, json_args, window):
         h = self.calculate_hash(data_for_h)
 
+        # write event values for matching open_time rows
         self.cursor.executemany(f"""
          UPDATE status
          SET "{name}" = ?
          WHERE open_time = ?
-    """, results)
+        """, results)
 
+        # insert or replace metadata for this event (include window)
         self.cursor.execute(f"""
-        INSERT INTO events_metadata (event_name, function_name, parameters, hash)
-        VALUES (?, ?, ?, ?)
-""", (name, function_name, json_para, h))
+        INSERT INTO events_metadata (event_name, function_name, parameters, hash, args, window)
+        VALUES (?, ?, ?, ?, ?, ?)
+    """, (name, function_name, json_para, h, json_args, window))
 
         self.database_commit()
 
@@ -488,6 +519,41 @@ class MarketLabDataBase:
                         WHERE {column} IS NOT NULL""").fetchone()[0]
         return nb
 
+    def get_indicator_metadata(self, name):
+        funciton_name = self.get_data_where_col_equal_b("function_name", "indicators_metadata", "indicator_name", name)
+        parameters = self.get_data_where_col_equal_b("parameters", "indicators_metadata", "indicator_name", name)
+        args = self.get_data_where_col_equal_b("args", "indicators_metadata", "indicator_name", name)
+        w  = self.get_data_where_col_equal_b("window", "indicators_metadata", "indicator_name", name)
+
+        # parameters/args are stored as JSON strings in metadata — decode them if present
+        try:
+            parameters = js.loads(parameters) if parameters is not None else None
+        except Exception:
+            parameters = parameters
+        try:
+            args = js.loads(args) if args is not None else []
+        except Exception:
+            args = args
+
+        # return function_name, parameters, args, window, indicator_name (caller expects 5 values)
+        return funciton_name, parameters, args, w
+
+    def get_events_metadata(self, name):
+        funciton_name = self.get_data_where_col_equal_b("function_name", "events_metadata", "event_name", name)
+        parameters = self.get_data_where_col_equal_b("parameters", "events_metadata", "event_name", name)
+        args = self.get_data_where_col_equal_b("args", "events_metadata", "event_name", name)
+        w = self.get_data_where_col_equal_b("window", "events_metadata", "event_name", name)
+
+        try:
+            parameters = js.loads(parameters) if parameters is not None else None
+        except Exception:
+            parameters = parameters
+        try:
+            args = js.loads(args) if args is not None else []
+        except Exception:
+            args = args
+
+        return funciton_name, parameters, args, w, name
 
 class MarketLabRessources:
 
@@ -505,7 +571,7 @@ class MarketLabRessources:
             r = r["r"]
             r = [l[0] for l in r]
             return r
-        except IndexError:
+        except IndexError, KeyError:
             return None
 
     def get_indicator_prompt(self, name: str) -> list:
@@ -514,7 +580,7 @@ class MarketLabRessources:
             r = r["r"]
             r = [l[1] for l in r]
             return r
-        except IndexError:
+        except IndexError, KeyError:
             return None
 
     def get_indicator_prompt_verification(self, name: str) ->list:
@@ -523,13 +589,9 @@ class MarketLabRessources:
             r = r["r"]
             r = [l[2] for l in r]
             return r
-        except IndexError:
+        except IndexError, KeyError:
             return None
 
-    def get_indicator_type(self, name: str) -> str:
-        t = self.dictionary_indic[name]
-        t = t["t"]
-        return t
 
     def get_indicator_function(self, name: str) -> function:
         f = self.dictionary_indic[name]
@@ -555,7 +617,7 @@ class MarketLabRessources:
                 return None
             fp = [r[1] for r in fp]
             return fp
-        except IndexError:
+        except IndexError, KeyError:
             return None
 
     def get_indicator_hash_fp(self, name):
@@ -566,7 +628,7 @@ class MarketLabRessources:
         try:
             h = [r[2] for r in h]
             return h
-        except IndexError:
+        except IndexError, KeyError:
             return None
 
     def get_indicator_window_bool(self, name):
@@ -585,7 +647,7 @@ class MarketLabRessources:
             args = args["args"]
             args = [r[0] for r in args]
             return args
-        except KeyError:
+        except KeyError, IndexError:
             return None
 
     def get_indicator_args_prompt(self, name):
@@ -594,7 +656,7 @@ class MarketLabRessources:
             args = args["args"]
             args = [r[1] for r in args]
             return args
-        except KeyError:
+        except KeyError, IndexError:
             return None
 
     def get_indicator_args_verification(self, name):
@@ -603,7 +665,7 @@ class MarketLabRessources:
             args = args["args"]
             args = [r[2] for r in args]
             return args
-        except KeyError:
+        except KeyError, IndexError:
             return None
 
     def get_indicator_return(self, name):
@@ -615,7 +677,10 @@ class MarketLabRessources:
         d = self.dictionary_indic.keys()
         return list(d)
 
-
+    def get_indicator_name_with_function(self, n):
+        for i in self.dictionary_indic.keys():
+            if self.dictionary_indic[i]["name"] == n:
+                return i
 
     def get_event_nb_parameters(self, name: str) -> int:
         nb = self.dictionary_event[name]
@@ -670,7 +735,7 @@ class MarketLabRessources:
             args_list = self.dictionary_event[name]["args"]
             args_list = [r[0] for r in args_list]
             return args_list
-        except IndexError:
+        except KeyError, IndexError:
             return None
 
     def get_event_args_prompt(self, name):
@@ -678,7 +743,7 @@ class MarketLabRessources:
             args_list = self.dictionary_event[name]["args"]
             args_list = [r[1] for r in args_list]
             return args_list
-        except IndexError:
+        except IndexError, KeyError:
             return None
 
     def get_event_args_verif(self, name):
@@ -686,7 +751,7 @@ class MarketLabRessources:
             args_list = self.dictionary_event[name]["args"]
             args_list = [r[2] for r in args_list]
             return args_list
-        except IndexError:
+        except IndexError, KeyError:
             return None
 
     def get_event_window_bool(self, name):
@@ -708,12 +773,15 @@ class MarketLabRessources:
         name = ressources["name"]   
         r = ressources["r"]         # recommended parameters
         f = ressources["f"]         # function
-        t = ressources["t"]         # type (custom or general_app)
         fp = ressources["fp"]
 
                                     #                                          (para_2: str, prompt: str, valisation: function lambda),
                                     #                                           ...
                                     #                                          (para_n: str, prompt: str, validation: function lambda)]}
+        # remove deprecated/optional keys that should not be persisted
+        if 't' in ressources:
+            ressources = {k: v for k, v in ressources.items() if k != 't'}
+
         root_dict = ressources | root_dict
         return root_dict
 
@@ -735,12 +803,11 @@ class MarketLabRessources:
             root_dict = self.add_indicator(ressources, root_dict=root_dict)
         return root_dict
 
-    def create_ressources(self, nb: int, r: list, f: function, t: str) -> dict:
+    def create_ressources(self, nb: int, r: list, f: function) -> dict:
         ressources = {
             "name" : f.__name__,
             "r" : r,
             "f" : f,
-            "t" : t, 
         }
         return ressources
 

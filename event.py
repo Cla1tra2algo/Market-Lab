@@ -16,60 +16,28 @@ def _isfloat(value):
     except ValueError:
         return False
 
-def peaks_detection(cursor, parameters, name):
+def peaks_detection(data, window_opentimes, args):
 
-    if column_exists(cursor, "status", name) is False:
-        cursor.execute(f"ALTER TABLE status ADD COLUMN {name}")
-    else:
-        cursor.execute(f"ALTER TABLE status DROP COLUMN {name}")
-        cursor.execute(f"ALTER TABLE status ADD COLUMN {name}")
+    values = data[0]
+    prominence_para = float(args[0])
 
-    prominence_para = float(parameters[0])
-
-    data = parameters[1]
-
-    rows = cursor.execute(f"""
-        SELECT open_time, {data}
-        FROM candles 
-        WHERE {data} IS NOT NULL
-        ORDER BY open_time"""
-    ).fetchall()
-
-    open_times = [row[0] for row in rows]
-    values = np.array([row[1] for row in rows], dtype=float)
-
+    pos = ([], 1)
+    neg  = ([], -1)
 
     peaks_table = find_peaks(values, prominence=prominence_para)[0]
     lows_table = find_peaks(-values, prominence=prominence_para)[0]
 
+    for i in peaks_table:
+        pos[0].append(window_opentimes[i])
 
-    # Création de la liste des statuts
-    status = [0] * len(open_times)
-
-    # Marquage des maxima
-
-    for  index in range(len(peaks_table)):
-        status[peaks_table[index]] = 1
-
-    # Marquage des minima
-
-    for index in range(len(lows_table)):
-
-        status[lows_table[index]] = -1
-
-    # Vérification de cohérence
-    assert len(status) == len(open_times), \
-        "The number of status does not corresponds to the number of candles."
-    
-    # Préparation des données
-
-    data = list(zip(status,open_times))
+    for i in lows_table:
+        neg[0].append(window_opentimes[i])
 
     print(f"Applying peaks detection with prominence: {prominence_para} on {data}... ")
 
-    return data
+    return pos, neg
 
-def cross(data, window_opentimes, args):
+def cross(data, window_opentimes):
 
     values1_window = list(data[0])
     values2_window = list(data[1])
@@ -136,9 +104,7 @@ base_event_dict = {
         "t": "general_app",
         "fp": [],
         "w": (False, "all"),
-        "return": "index",
-        "args" : [("arg_1", "test_arg", lambda x: (True, True) if _isfloat(x) else (False, "ERR"))]
-    },
+        "return": "index"},
 
     "highest_lowest": {
         "name": "highest_lowest",
@@ -169,10 +135,10 @@ base_event_dict = {
 
     "peaks_detection": {
         "name": "peaks_detection",
-        "nb": 2,
-        "r": [("parameter", 
-               "Select a parameter:", 
-               lambda value, parameter_list: (True, None) if value in parameter_list else (False, f"❌ The parameter must be one of the following: {parameter_list}")),],
+        "nb": 1,
+        "r": [("close", 
+               "Select serie:", 
+               lambda value, parameter_list: (True, None) if value in parameter_list else (False, f"❌ The serie must be one of the following: {parameter_list}")),],
         "f": peaks_detection,
         "t": "custom",
         "fp": [],

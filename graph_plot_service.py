@@ -26,10 +26,10 @@ def plot(active_database: MarketLabDataBase, values, status):
             value = values_list[0][i]
             if current_status is None or value is None:
                 continue
-            if current_status > 0:
-                plt.scatter(x=i, y=value * 1.1, marker="^", c="red", s=50, alpha=0.5)
-            elif current_status < 0:
-                plt.scatter(x=i, y=value * 0.9, marker="v", c="blue", s=50, alpha=0.5)
+            if float(current_status) > 0:
+                plt.scatter(x=i, y=value, marker="^", c="red", s=50, alpha=0.5)
+            elif float(current_status) < 0:
+                plt.scatter(x=i, y=value, marker="v", c="blue", s=50, alpha=0.5)
 
     for i in range(nb):
         plt.plot(np.array(values_list[i]), label=values[i])

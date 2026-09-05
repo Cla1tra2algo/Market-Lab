@@ -78,6 +78,7 @@ while True :
     command = questionary.select("Actions : ", 
                                 choices = [
                                 "💾 Download Data",
+                                "🔄 Update Data",
                                 "📈 Calculate Indicators",
                                 "📊 Calculate Statistics",
                                 "🎉 Calculate Events",
@@ -96,6 +97,14 @@ while True :
             turn_page(active_database, logo, logo_color, active_color=active_file)
             if res is True:
                 break
+
+    if command == "🔄 Update Data":
+        choice = questionary.select("Update mode:", choices=["Complete update", "Cancel"], pointer=pointer, style=style).ask()
+        if choice == "Cancel":
+            continue
+        if choice == "Complete update":
+            update_data(active_database, ressources)
+            questionary.print("Update finished.", style=indications_color)
 
     if command == "📈 Calculate Indicators":
         while True:

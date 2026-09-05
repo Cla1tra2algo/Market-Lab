@@ -11,7 +11,9 @@ def general_application(active_database: MarketLabDataBase,
                         function, 
                         window, 
                         parameters, 
-                        indicator_return, *args):
+                        indicator_return, 
+                        indicator_name, 
+                        *args):
 
     #last_timestamp = active_database.get_last_timestamp()
 
@@ -87,8 +89,11 @@ def general_application(active_database: MarketLabDataBase,
     json_para = js.dumps(parameters)
     data_for_h = active_database.build_data_for_hash(parameters, window, function, args)
 
-    active_database.add_calculated_indicator(results=results, 
-                                             name=name, 
-                                             json_para=json_para, 
+    json_args = js.dumps(args) if args else js.dumps([])
+    active_database.add_calculated_indicator(results=results,
+                                             name=name,
+                                             json_para=json_para,
                                              function_name=function.__name__,
-                                             data_for_h=data_for_h)
+                                             data_for_h=data_for_h,
+                                             json_args=json_args,
+                                             window=window)

@@ -12,16 +12,18 @@ def general_application(active_database: MarketLabDataBase,
                         function, 
                         window, 
                         parameters, 
-                        indicator_return, *args):
+                        indicator_return, indicator_name, *args):
 
-    #last_timestamp = active_database.get_last_timestamp()
+    last_timestamp = active_database.get_last_timestamp()
 
     window = int(window)
     cursor = active_database.cursor
 
-    if active_database.column_exists("candles", name) is False:
+    exists = active_database.column_exists("candles", name)
+
+    if exists is False:
         active_database.add_column(name, "candles")
-    else:
+    elif exists and active_database.get_data_where_col_equal_b(name, "candles", "open_time", last_timestamp) is not None:
         active_database.drop_column(name, "candles")
         active_database.delete_values("indicator_metadata", name, "indicator_name")
         active_database.database_commit()
@@ -86,13 +88,107 @@ def general_application(active_database: MarketLabDataBase,
             end="\r"
         )
     json_para = js.dumps(parameters)
+
+    if not args:
+        args = ["0"]
+
+    json_args = js.dumps(args)
     data_for_h = active_database.build_data_for_hash(parameters, window, function, args)
 
     active_database.add_calculated_indicator(results=results, 
                                              name=name, 
                                              json_para=json_para, 
-                                             function_name=function.__name__,
-                                             data_for_h=data_for_h)
+                                             function_name=indicator_name,
+                                             data_for_h=data_for_h,
+                                             json_args=json_args,
+                                             window=window)
+
+
+def general_application_update(active_database: MarketLabDataBase, 
+                        name, 
+                        function, 
+                        window, 
+                        parameters, 
+                        indicator_return, indicator_name, *args):
+
+
+    rows = np.array([])
+    mat = []
+
+    for i in range(len(parameters)):
+        data = None
+        data = active_database.get_data_where_col_IN(i, indicator_name, "candles")
+        data.append(active_database.get_data_notnull("candles", i)[-(window-1):])
+        data = np.array(data)
+        mat.append(data)
+
+    rows = np.array(mat)
+
+    open_times = active_database.get_data_where_col_IN("open_time", indicator_name, table1="candles", table="candles")
+    open_times.append(active_database.get_data_where_col_INN("open_time", 
+                                                            indicator_name, 
+                                                            "candles")[-(window-1):])
+    total = len(open_times)
+
+    results = []
+
+    windows_array = []
+
+    for r in range(len(parameters)): # Calcul des fenetres pour tous les parametres
+        windows_list = np.array(sliding_window_view(rows[r], window)) # contient toutes les fenetres
+        windows_array.append(windows_list) 
+
+    windows_array = np.array(windows_array)
+
+    for i in range(len(windows_array[0])):  #boucle pour faire passer toutes les fenetres
+
+        data_s = []
+
+        for n in range(len(windows_array)): #boucle pour prendre toutes les fenetres[i] de tous les params
+            data_s.append(windows_array[n][i])
+
+        data_s = np.array(data_s)
+
+        if not args:
+            func_return = function(data_s)
+        if args:
+            func_return = function(data_s, args)
+
+        if indicator_return == "all":
+            results = [(func_return[i], open_times[i]) for i in range(len(func_return))]
+            break
+
+        else:
+            results.append((func_return, open_times[window+i - 1]))
+
+        if type(data_s[-1]) != str :
+            data_s = np.append(data_s, func_return)
+        else:
+            data_s[-1] = str(func_return)
+        
+        print(
+            f"computed {name} : {100*(i+1)/(total-window+1):.1f} %                                   ",
+            end="\r"
+        )
+    json_para = js.dumps(parameters)
+
+    if not args:
+        args = ["0"]
+
+    json_args = js.dumps(args)
+    data_for_h = active_database.build_data_for_hash(parameters, window, function, args)
+
+    active_database.add_calculated_indicator(results=results, 
+                                             name=name, 
+                                             json_para=json_para, 
+                                             function_name=indicator_name,
+                                             data_for_h=data_for_h,
+                                             json_args=json_args,
+                                             window=window)
+
+
+
+
 
 
 def defining_name_series(active_database: MarketLabDataBase, root_name: str, window_series: tuple):
@@ -117,36 +213,23 @@ def compute_series(active_database: MarketLabDataBase,
                    indicator_return: str,
                    *args):
     
-    t = ressources.get_indicator_type(name)
-
     start = window_series[0]
     end = window_series[1]
     step = window_series[2]
 
     count = 0
 
-    if t == "general_app":
-        
-        for i in range(start, end, step):
-            if name_series[count][1] is False:
-                continue
-            else:
-                general_application(active_database=active_database, 
-                                    name=name_series[count][0], 
-                                    function=indic_function, 
-                                    window=i, 
-                                    parameters=parameters,
-                                    indicator_return=indicator_return,
-                                    args=args)
-            count += 1
+    for i in range(start, end, step):
+        if name_series[count][1] is False:
+            continue
+        else:
+            general_application(active_database=active_database, 
+                                name=name_series[count][0], 
+                                function=indic_function, 
+                                window=i, 
+                                parameters=parameters,
+                                indicator_return=indicator_return,
+                                indicator_name=name,
+                                *args)
+        count += 1
 
-    else:
-        cursor = active_database.cursor
-        for i in range(start, end, step):
-            if name_series[count][1] is False:
-                continue
-            else: 
-                parameters[index] = i 
-                indic_function(cursor, parameters, name_series[count][0])
-            count += 1
-    

@@ -33,6 +33,7 @@ from events_service import *
 from stat_service import *
 from graph_plot_service import *
 from manage_custom_indic_event_service import *
+from update_service import *
 
 import json as js
 
@@ -415,7 +416,7 @@ def select_end_date(start_date, config, err_color):
             if validation is False:
                 questionary.print(f"{err}")
         
-            elif err > start_date:
+            elif err < start_date:
                 start_date = start_date / 1000
                 questionary.print(f"❌ You must choose a date after the {datetime.datetime.fromtimestamp(start_date)}", style=err_color)
             
@@ -460,6 +461,12 @@ def download_data(active_database: MarketLabDataBase, history, config, pointer, 
     questionary.print("Data downloaded.                          ", style=indications_color)
     
     history.append(f"{active_database.get_symbol()} {active_database.get_timeframe()} Downloaded ") 
+
+def update_data(active_database: MarketLabDataBase, ressources: MarketLabRessources):
+
+    update_candles(active_database)
+    update_indic(active_database, ressources)
+
 
 
 # CALCULATE INDICATOR
@@ -728,7 +735,6 @@ def calculate_indic(active_database: MarketLabDataBase,
                                config=config)
     name_copy = name
 
-    function_type    = ressources.get_indicator_type(name)
     recommended_para = ressources.get_indicator_recommended_parameters(name)
     prompt           = ressources.get_indicator_prompt(name)
     verifications    = ressources.get_indicator_prompt_verification(name)
@@ -751,37 +757,28 @@ def calculate_indic(active_database: MarketLabDataBase,
 # PARAMETERS SELECTION  --------
 
     # GENERAL APP --------------
-    if function_type == "general_app":
-        parameters, args_list = indicator_parameters_genapp(nb_para=nb_para, 
-                                       existing_parameters=existing_parameters, 
-                                       config=config, 
-                                       err_color=err_color,
-                                       prompt=prompt, fp=fp,
-                                       fp_index=index_fp, 
-                                       indications_color=indications_color,
-                                       fp_h=fp_h,
-                                       h_list=h_list,
-                                       active_database=active_database,
-                                       prompt_verif=verifications,
-                                       args=indicator_args,
-                                       args_prompt=indicator_args_prompt,
-                                       args_verif=indicator_args_verification)
-        if parameters is None:
-            return None
 
-        if args_list == 0:
-            args_list = None
-    
-    # CUSTOM -------------------
-    elif function_type == "custom":
-        parameters = indicator_parameters_custom_indic(nb_parameters=nb_para, 
-                                             recommended_para=recommended_para, 
-                                             prompt=prompt, 
-                                             existing_parameters=existing_parameters,
-                                             prompt_verification=verifications,
-                                             config=config,
-                                             indications_color=indications_color,
-                                             err_color=err_color)
+    parameters, args_list = indicator_parameters_genapp(nb_para=nb_para, 
+                                    existing_parameters=existing_parameters, 
+                                    config=config, 
+                                    err_color=err_color,
+                                    prompt=prompt, fp=fp,
+                                    fp_index=index_fp, 
+                                    indications_color=indications_color,
+                                    fp_h=fp_h,
+                                    h_list=h_list,
+                                    active_database=active_database,
+                                    prompt_verif=verifications,
+                                    args=indicator_args,
+                                    args_prompt=indicator_args_prompt,
+                                    args_verif=indicator_args_verification)
+    if parameters is None:
+        return None
+
+    if args_list == 0:
+        args_list = None
+
+
 
 
 # NAME DEFINITION --------------
@@ -799,9 +796,21 @@ def calculate_indic(active_database: MarketLabDataBase,
 
     if window_bool is False:
         if args_list is None or args_list == 0:
-            values = general_application(active_database, root_name, f, window_value, parameters, indicator_return)
+            values = general_application(active_database, 
+                                         root_name, 
+                                         f, 
+                                         window_value, 
+                                         parameters, 
+                                         indicator_return,
+                                         name_copy)
         else:
-            values = general_application(active_database, root_name, f, window_value, parameters, indicator_return, args_list)
+            values = general_application(active_database, 
+                                         root_name, f, 
+                                         window_value, 
+                                         parameters, 
+                                         indicator_return, 
+                                         name_copy,
+                                         *args_list)
         return values
 
     res_serie = questionary.select("Do you want to compute a series of indicators with different window sizes?", ["Single indicator", "Series of indicators"], pointer=pointer, style=config).ask()
@@ -812,96 +821,63 @@ def calculate_indic(active_database: MarketLabDataBase,
 
         # GENERAL APP
 
-        if function_type == "general_app":
+        window, root_name = window_selection(active_database=active_database, 
+                                                root_name=root_name, 
+                                                config=config, 
+                                                err_color=err_color, 
+                                                window_value=window_value, 
+                                                window_bool=window_bool)
 
-            window, root_name = window_selection(active_database=active_database, 
-                                                 root_name=root_name, 
-                                                 config=config, 
-                                                 err_color=err_color, 
-                                                 window_value=window_value, 
-                                                 window_bool=window_bool)
-
-            while True:
-                validation, err = validate_name(active_database=active_database, name=root_name, table="candles")
-                if validation is True:
-                    break
-                else:
-                    questionary.print(f"{err}", style=err_color)
-                    rename, replace, root_name = redefine_name(active_database=active_database, 
-                                  name=root_name, 
-                                  config=config, 
-                                  err_color=err_color,
-                                  pointer=pointer)
-
-                    if replace is True:
-                        active_database.drop_column(root_name, "candles")
-                        active_database.delete_values("indicators_metadata", root_name, "indicator_name")
-                        break
-
-                    if rename is True:
-                        break
-
-                    if root_name is None:
-                        return None
-
-            data_for_h = active_database.build_data_for_hash(parameters, window, f, indicator_args)
-            h = active_database.calculate_hash(data_for_h)
-            hash_list = active_database.get_hash_indic()
-
-            calculate, replace, n = search_for_indic_hash(active_database=active_database, 
-                                                  h=h, 
-                                                  h_list=hash_list,
-                                                  config=config,
-                                                  name=root_name,
-                                                  indications_color=indications_color,
-                                                  pointer=pointer)
-
-            if calculate is False:
-                return 
-            
-            elif replace is True:
-                try:
-                    active_database.drop_column(n, "candles")
-                except sqlite3.OperationalError:
-                    pass
-                active_database.delete_values("indicators_metadata", n, value="indicator_name")
-
-            if args_list is None or args_list == 0:
-                values = general_application(active_database, root_name, f, window, parameters, indicator_return)
+        while True:
+            validation, err = validate_name(active_database=active_database, name=root_name, table="candles")
+            if validation is True:
+                break
             else:
-                values = general_application(active_database, root_name, f, window, parameters, indicator_return, args_list)
-            return values
+                questionary.print(f"{err}", style=err_color)
+                rename, replace, root_name = redefine_name(active_database=active_database, 
+                                name=root_name, 
+                                config=config, 
+                                err_color=err_color,
+                                pointer=pointer)
+
+                if replace is True:
+                    active_database.drop_column(root_name, "candles")
+                    active_database.delete_values("indicators_metadata", root_name, "indicator_name")
+                    break
+
+                if rename is True:
+                    break
+
+                if root_name is None:
+                    return None
+
+        data_for_h = active_database.build_data_for_hash(parameters, window, f, indicator_args)
+        h = active_database.calculate_hash(data_for_h)
+        hash_list = active_database.get_hash_indic()
+
+        calculate, replace, n = search_for_indic_hash(active_database=active_database, 
+                                                h=h, 
+                                                h_list=hash_list,
+                                                config=config,
+                                                name=root_name,
+                                                indications_color=indications_color,
+                                                pointer=pointer)
+
+        if calculate is False:
+            return 
         
-        # CUSTOM
-        else: 
-            root_name = validate_name(active_database, name=root_name, table="candles")
-            if not root_name:
-                return None
+        elif replace is True:
+            try:
+                active_database.drop_column(n, "candles")
+            except sqlite3.OperationalError:
+                pass
+            active_database.delete_values("indicators_metadata", n, value="indicator_name")
 
-            data_for_h = active_database.build_data_for_hash(parameters, 0, f, args_list)
-            h = active_database.calculate_hash(data_for_h)
-            hash_list = active_database.get_data("indicators_metadata", "hash")
-
-            calculate, remplace, n = search_for_indic_hash(active_database=active_database, 
-                                                  h=h, 
-                                                  h_list=hash_list,
-                                                  config=config,
-                                                  name=root_name,
-                                                  pointer=pointer,
-                                                  indications_color=indications_color)
-            if calculate is False:
-                return 
-            elif remplace is True:
-                try:
-                    active_database.drop_column(n, "candles")
-                except sqlite3.OperationalError:
-                    pass
-                active_database.delete_values("indicators_metadata", n, )
-
-            if root_name is None:
-                return None
-
-            f(active_database.cursor, parameters, root_name)
+        if args_list is None or args_list == 0:
+            values = general_application(active_database, root_name, f, window, parameters, indicator_return, name_copy)
+        else:
+            values = general_application(active_database, root_name, f, window, parameters, indicator_return, name_copy, *args_list)
+        return values
         
 
 # SERIES OF INDICATOR --------------------
@@ -910,67 +886,36 @@ def calculate_indic(active_database: MarketLabDataBase,
 
         # GENERAL APP -----------------------
 
-        if function_type == "general_app":
+        series = window_series(err_color=err_color, config=config)
 
-            series = window_series(err_color=err_color, config=config)
+        name_series_ = name_series(active_database=active_database, 
+                                    root_name=root_name, 
+                                    window_series=series, 
+                                    err_color=err_color, 
+                                    config=config,
+                                    pointer=pointer)
 
-            name_series_ = name_series(active_database=active_database, 
-                                        root_name=root_name, 
-                                        window_series=series, 
-                                        err_color=err_color, 
-                                        config=config,
-                                        pointer=pointer)
-
-            if args_list:
-                compute_series(active_database=active_database,
-                            ressources=ressources,
-                            name=name_copy,
-                            name_series=name_series_,
-                            window_series=series,
-                            parameters=parameters,
-                            indic_function=f,
-                            index=None,
-                            indicator_return=indicator_return,
-                            args=args_list)
-            else:
-                compute_series(active_database=active_database,
-                            ressources=ressources,
-                            name=name_copy,
-                            name_series=name_series_,
-                            window_series=series,
-                            parameters=parameters,
-                            indic_function=f,
-                            index=None,
-                            indicator_return=indicator_return)                
-
-        # CUSTOM ----------------------
-
-        else:
-
-            choices = recommended_para
-
-            serie_on_parameter  = questionary.select("On which parameter do you what to apply the serie ?", 
-                               choices=choices, 
-                               pointer=pointer, 
-                               style=config).ask()
-
-            index_serie_on_para = choices.index(serie_on_parameter)
-    
-            series = window_series(err_color=err_color, config=config)
-
-            print(f"{root_name}")
-
+        if args_list:
             compute_series(active_database=active_database,
-                            ressources=ressources,
-                            name=name_copy,
-                            name_series=name_series_,
-                            window_series=series,
-                            parameters=parameters,
-                            indic_function=f,
-                            index=index_serie_on_para)
-
-    conn.commit()
-    history.append(f"Serie {root_name} {window_series} {parameters} Calculated on {symbol} {timeframe}")
+                        ressources=ressources,
+                        name=name_copy,
+                        name_series=name_series_,
+                        window_series=series,
+                        parameters=parameters,
+                        indic_function=f,
+                        index=None,
+                        indicator_return=indicator_return,
+                        args=args_list)
+        else:
+            compute_series(active_database=active_database,
+                        ressources=ressources,
+                        name=name_copy,
+                        name_series=name_series_,
+                        window_series=series,
+                        parameters=parameters,
+                        indic_function=f,
+                        index=None,
+                        indicator_return=indicator_return)                
 
 
 # CALCULATE EVENT
@@ -994,10 +939,10 @@ def event_selection(event_list, err_color, config):
 
     return name
 
-def event_parameters_genapp(nb_para: int, existing_parameters: list, config, err_color, prompts, verifications):
+def event_parameters_genapp(nb_para: int, existing_parameters: list, config, err_color, prompts, verifications, indications_color):
 
     parameters = []
-
+    display_parameters(existing_parameters, indications_color)
     for i in range(nb_para):
         while True:
             parameter = questionary.autocomplete(f"{prompts[i]}", choices=existing_parameters, style=config).ask()
@@ -1011,14 +956,6 @@ def event_parameters_genapp(nb_para: int, existing_parameters: list, config, err
 
     return parameters
 
-def event_paramters_custom(prompt: list, prompt_verification:list, nb_para: int, config, existing_para: list):
-    parameters = []
-    for i in range(nb_para):
-        while True:
-            parameter = questionary.text(f"{prompt[i]}", style=config).ask()
-            if prompt_verification[i](parameter, existing_para) is True:
-                parameters.append(parameter)
-                break
 
 def event_arg(args, args_verification, args_prompt, config, err_color):
     args_list = []
@@ -1085,148 +1022,107 @@ def calculate_event(active_database: MarketLabDataBase,
     args_verifications = ressources.get_event_args_verif(root_name)
     event_return = ressources.get_event_return(root_name)
 
-# CUSTOM EVENTS
-
-    if function_type == "custom":
-
-        parameters = []
-        for i in range(nb_parameters):
-            while True:
-                parameter = questionary.text(f"{event_prompt[i]}", style=config).ask()
-
-                if prompt_verification[i](parameter, parameter_list=existing_parameters) is True:
-                    parameters.append(parameter)
-                    break
-
-
-        after_name = questionary.select("Do you want append selected parameters to the indicator name?", 
-                                        choices=["Append selected parameters to the indicator name",
-                                                "Do not append selected parameters to the indicator name"],
-                                                style=config).ask()
-        if after_name == "Append selected parameters to the indicator name":
-            for i in range(len(parameters)):
-                root_name += "_"+str(parameters[i])
-
-        validation, root_name = redefine_name(active_database=active_database, 
-                        name=root_name, 
-                        config=config, 
-                        err_color=err_color)
-
-        questionary.print(f"Event name: {root_name}")
-
-        
-        if root_name:
-            para_dict = js.dumps(parameters)
-            data_for_h =  para_dict | {"f" : f.__name__}
-            h = active_database.calculate_hash(data_for_h)
-            hash_list = active_database.get_data("events_metadata", "hash")
-
-            calculate, remplace, n = search_for_indic_hash(active_database=active_database, 
-                                                  h=h, 
-                                                  h_list=hash_list,
-                                                  type="event",
-                                                  name=root_name)
-
-            if calculate is False:
-                return 
-            elif remplace is True:
-                try:
-                    active_database.drop_column(n, "candles")
-                except sqlite3.OperationalError:
-                    pass
-                active_database.delete_values("event_metadata", n, value="indicator_name")
-
-            f(cursor, parameters, root_name)
-            cursor.connection.commit()
-
-            questionary.print("Event calculated.")
-        else: 
-            return
-
 
 # GENERAL APPLICATION
     
-    elif function_type == "general_app":
-
     # PARAMETERS SELECTION
-        display_parameters(existing_parameters, color=indications_color)
+    display_parameters(existing_parameters, color=indications_color)
 
-        parameters = event_parameters_genapp(nb_para=nb_parameters, 
-                                             existing_parameters=existing_parameters, 
-                                             config=config, 
-                                             err_color=err_color,
-                                             prompts=event_prompt,
-                                             verifications=prompt_verification)
+    parameters = event_parameters_genapp(nb_para=nb_parameters, 
+                                            existing_parameters=existing_parameters, 
+                                            config=config, 
+                                            err_color=err_color,
+                                            prompts=event_prompt,
+                                            verifications=prompt_verification,
+                                            indications_color=indications_color)
 
-        questionary.print(f"Selected parameters: {parameters}", style="fg:lightblue")
-        
-        # ARGS
-        if args:
-            args_list = event_arg(args, args_verifications, args_prompt, config, err_color)
+    questionary.print(f"Selected parameters: {parameters}", style="fg:lightblue")
+    
+    # ARGS
+    if args:
+        args_list = event_arg(args, args_verifications, args_prompt, config, err_color)
 
-    # NAME
-        after_name = questionary.select("Do you want append selected parameters to the indicator name?", 
-                                        choices=["Append selected parameters to the indicator name",
-                                                "Do not append selected parameters to the indicator name"],
-                                                style=config).ask()
-        if after_name == "Append selected parameters to the indicator name":
-            for i in range(len(parameters)):
-                root_name += "_"+str(parameters[i])
+# NAME
+    after_name = questionary.select("Do you want append selected parameters to the indicator name?", 
+                                    choices=["Append selected parameters to the indicator name",
+                                            "Do not append selected parameters to the indicator name"],
+                                            style=config).ask()
+    if after_name == "Append selected parameters to the indicator name":
+        for i in range(len(parameters)):
+            root_name += "_"+str(parameters[i])
 
 # WINDOW SELECTION
 
+    
+    window, root_name = window_selection(active_database=active_database, 
+                                            config=config, 
+                                            err_color=err_color, 
+                                            root_name=root_name, 
+                                            window_bool=window_bool, 
+                                            window_value=window_val)
+
+    validation, err = validate_name(active_database=active_database, name=root_name, table="status")
+
+    if validation is False:
+        questionary.print(f"{err}", style=err_color)
+        rename, replace, root_name = redefine_name(active_database=active_database, 
+                        name=root_name, 
+                        config=config, 
+                        err_color=err_color,
+                        pointer=pointer)
+
+        if replace is True:
+            try:
+                active_database.drop_column(root_name, "candles")
+            except sqlite3.OperationalError:
+                pass
+            active_database.delete_values("events_metadata", root_name, value="event_name")
+
         
-        window, root_name = window_selection(active_database=active_database, 
-                                             config=config, 
-                                             err_color=err_color, 
-                                             root_name=root_name, 
-                                             window_bool=window_bool, 
-                                             window_value=window_val)
-
-        validation, err = validate_name(active_database=active_database, name=root_name, table="status")
-
-        if validation is False:
-            questionary.print(f"{err}", style=err_color)
-            validation, root_name = redefine_name(active_database=active_database, 
-                            name=root_name, 
-                            config=config, 
-                            err_color=err_color)
-        if root_name:
+    if root_name:
+        if not args:
+            data_for_h = active_database.build_data_for_hash(parameters, window, f)
+        else:
             data_for_h = active_database.build_data_for_hash(parameters, window, f, args_list)
-            h = active_database.calculate_hash(data_for_h)
-            hash_list = active_database.get_data("events_metadata", "hash")
+        h = active_database.calculate_hash(data_for_h)
+        hash_list = active_database.get_data("events_metadata", "hash")
 
+        calculate, replace, n = search_for_indic_hash(active_database=active_database, 
+                                                h=h, 
+                                                h_list=hash_list,
+                                                name=root_name,
+                                                config=config, 
+                                                indications_color=indications_color, 
+                                                pointer=pointer)
 
+        if calculate is False:
+            return 
+        elif replace is True:
+            try:
+                active_database.drop_column(n, "candles")
+            except sqlite3.OperationalError:
+                pass
+            active_database.delete_values("event_metadata", n, value="event_name")
 
-            calculate, remplace, n = search_for_indic_hash(active_database=active_database, 
-                                                  h=h, 
-                                                  h_list=hash_list,
-                                                  name=root_name,
-                                                  config=config, 
-                                                  indications_color=indications_color, 
-                                                  pointer=pointer)
-
-            if calculate is False:
-                return 
-            elif remplace is True:
-                try:
-                    active_database.drop_column(n, "candles")
-                except sqlite3.OperationalError:
-                    pass
-                active_database.delete_values("event_metadata", n, value="event_name")
-
-            ganeral_event_application(active_database=active_database, 
-                                      name=root_name, 
-                                      f=f, 
-                                      window=window, 
-                                      parameters=parameters,
-                                      args=args_list,
-                                      event_return=event_return)
-            
-            questionary.print(f"{root_name} calculated.", style=indications_color)
+        if args:
+            ganeral_event_application(*args_list,
+                active_database=active_database, 
+                                    name=root_name, 
+                                    f=f, 
+                                    window=window, 
+                                    parameters=parameters)
 
         else:
-            return
+            ganeral_event_application(active_database=active_database, 
+                            name=root_name, 
+                            f=f, 
+                            window=window, 
+                            parameters=parameters)
+            
+        questionary.print(f"{root_name} calculated.", style=indications_color)
+
+    else:
+        return
 
 
 # CALCULATE STATISTICS
@@ -1643,11 +1539,11 @@ def manage_custom_indicators_and_events(active_database: MarketLabDataBase,
     if rep == "Create custom_indicators.py":
         while True:
             file_name = questionary.text("Choose a name for your custom indicators and events file: ", default="marketlab_custom_indicators_event").ask()
-            validation, err = validate_identifier(file_name)
+            validation = validate_identifier(file_name)
             if validation is True:
                 break
             else:
-                questionary.print(f"{err}", style=err_color)
+                questionary.print(f"❌ Invalid name", style=err_color)
 
         validation, info = create_custom_indicators_file(file_name=file_name)
         questionary.print(f"{info}", style=indications_color)
@@ -1725,6 +1621,9 @@ def manage_custom_indicators_and_events(active_database: MarketLabDataBase,
 
         questionary.print("Module registered and synced.", style="fg:green")
         return custom_indicator_dict, custom_event_dict
+
+    if rep == "Back to the main menu":
+        return None
 
     return None
 # TAKE LOOK 
@@ -1836,8 +1735,8 @@ def take_look(active_database: MarketLabDataBase, ressources: MarketLabRessource
         start_timestamp = start_time/1000
         end_timestamp = end_time/1000
 
-        start_date = datetime.fromtimestamp(start_timestamp)
-        end_date = datetime.fromtimestamp(end_timestamp)
+        start_date = datetime.datetime.fromtimestamp(start_timestamp)
+        end_date = datetime.datetime.fromtimestamp(end_timestamp)
         
         questionary.print(f"Calculated over {nb} candles", style=indications_color)
         questionary.print("Last values:", style=indications_color)

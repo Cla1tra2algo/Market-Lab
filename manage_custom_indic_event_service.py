@@ -67,7 +67,6 @@ indicator_dict = {
                      "nb" : 0,
                      "r" : [],
                      "f" : "median_price",
-                     "t": "general_app",
                      "fp" : [("high", 0, hash_high), ("low", 1, hash_low)]
     }
 }
@@ -114,12 +113,11 @@ def import_custom_indic(custom_file, indicator_dict):
                     f = getattr(module, f, f)
                 nb = val.get('nb', len(val.get('r', [])) if val.get('r') else 0)
                 r = val.get('r', [])
-                t = val.get('t', 'general_app')
                 fp = val.get('fp', [])
                 w = val.get('w', (False, 1))
                 ret = val.get('return', 'single')
                 args = val.get('args', None)
-                item = {'name': val.get('name', key), 'nb': nb, 'r': r, 'f': f, 't': t, 'fp': fp, 'w': w, 'return': ret}
+                item = {'name': val.get('name', key), 'nb': nb, 'r': r, 'f': f, 'fp': fp, 'w': w, 'return': ret}
                 if args is not None:
                     item['args'] = args
                 out[key] = item
@@ -131,7 +129,7 @@ def import_custom_indic(custom_file, indicator_dict):
                     fn = getattr(module, fn, fn)
                 nb = val[1] if len(val) > 1 and isinstance(val[1], int) else (len(val[2]) if len(val) > 2 and isinstance(val[2], list) else 0)
                 r = val[2] if len(val) > 2 and isinstance(val[2], list) else []
-                out[key] = {'name': key, 'nb': nb, 'r': r, 'f': fn, 't': 'general_app', 'fp': [], 'w': (False, 1), 'return': 'single'}
+                out[key] = {'name': key, 'nb': nb, 'r': r, 'f': fn, 'fp': [], 'w': (False, 1), 'return': 'single'}
 
             else:
                 # unsupported entry

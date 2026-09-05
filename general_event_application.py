@@ -70,10 +70,13 @@ def ganeral_event_application(active_database: MarketLabDataBase,
     data_for_h = active_database.build_data_for_hash(parameters, window, f, args)
 
 
-    active_database.add_calculated_event(results=results, 
-                                         name=name, 
-                                         json_para=json_para, 
-                                         function_name=f.__name__, 
-                                         data_for_h=data_for_h)
+    json_args = js.dumps(args) if args else js.dumps([])
+    active_database.add_calculated_event(results=results,
+                                         name=name,
+                                         json_para=json_para,
+                                         function_name=f.__name__,
+                                         data_for_h=data_for_h,
+                                         json_args=json_args,
+                                         window=window)
 
     return results
