@@ -109,27 +109,29 @@ def general_application_update(active_database: MarketLabDataBase,
                         function, 
                         window, 
                         parameters, 
-                        indicator_return, indicator_name, *args):
+                        indicator_return, 
+                        indicator_name,
+                        nb,
+                        *args):
 
 
     rows = np.array([])
     mat = []
 
-    for i in range(len(parameters)):
+    for i in parameters:
         data = None
-        data = active_database.get_data_where_col_IN(i, indicator_name, "candles")
-        data.append(active_database.get_data_notnull("candles", i)[-(window-1):])
+        data = active_database.get_data_by_open_time("candles", i)
+        data = data[-(nb+window-1):]
         data = np.array(data)
         mat.append(data)
 
     rows = np.array(mat)
 
-    open_times = active_database.get_data_where_col_IN("open_time", indicator_name, table1="candles", table="candles")
-    open_times.append(active_database.get_data_where_col_INN("open_time", 
-                                                            indicator_name, 
-                                                            "candles")[-(window-1):])
-    total = len(open_times)
+    open_times = active_database.get_open_times()
+    open_times = open_times[-(nb+window-1):]
 
+    total = len(open_times)
+    
     results = []
 
     windows_array = []
@@ -139,6 +141,9 @@ def general_application_update(active_database: MarketLabDataBase,
         windows_array.append(windows_list) 
 
     windows_array = np.array(windows_array)
+
+    print(len(windows_array[0]))
+    print("len open_time: "+str(len(open_times)))
 
     for i in range(len(windows_array[0])):  #boucle pour faire passer toutes les fenetres
 
@@ -159,8 +164,8 @@ def general_application_update(active_database: MarketLabDataBase,
             break
 
         else:
-            results.append((func_return, open_times[window+i - 1]))
-
+            results.append((func_return, open_times[window + i - 2]))
+    
         if type(data_s[-1]) != str :
             data_s = np.append(data_s, func_return)
         else:
@@ -175,16 +180,8 @@ def general_application_update(active_database: MarketLabDataBase,
     if not args:
         args = ["0"]
 
-    json_args = js.dumps(args)
-    data_for_h = active_database.build_data_for_hash(parameters, window, function, args)
-
-    active_database.add_calculated_indicator(results=results, 
-                                             name=name, 
-                                             json_para=json_para, 
-                                             function_name=indicator_name,
-                                             data_for_h=data_for_h,
-                                             json_args=json_args,
-                                             window=window)
+    active_database.add_update_indicator(results=results, 
+                                             name=name)
 
 
 

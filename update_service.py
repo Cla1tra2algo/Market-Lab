@@ -12,7 +12,7 @@ def update_candles(active_database: MarketLabDataBase):
     today_timestamp = today_timestamp * 1000
     today_timestamp = int(today_timestamp)
 
-    print(last_timestamp)
+    print(last_timestamp + 1)
     print(today_timestamp)
 
     extraction_binance(active_database, last_timestamp, today_timestamp)
@@ -30,6 +30,7 @@ def update_indic(active_database: MarketLabDataBase, ressources: MarketLabRessou
                  "taker_buy_base_asset_volume", 
                  "taker_buy_quote_asset_volume"]
 
+
     indic_list = active_database.get_columns("candles")
 
     for i in root_list:
@@ -38,6 +39,10 @@ def update_indic(active_database: MarketLabDataBase, ressources: MarketLabRessou
 
     for name in indic_list:
         function_name, parameters, args, w = active_database.get_indicator_metadata(name)
+        int_w = w if type(w) == int else None 
+        count = active_database.count_new_data("candles", name, int_w)
+        if not count:
+            count = active_database.count("candles", "open_time") 
         indicator_name = ressources.get_indicator_name_with_function(function_name)
         f = ressources.get_indicator_function(indicator_name)
         indic_return = ressources.get_indicator_return(indicator_name)
@@ -47,7 +52,8 @@ def update_indic(active_database: MarketLabDataBase, ressources: MarketLabRessou
                                     window=w, 
                                     parameters=parameters, 
                                     indicator_return=indic_return,
-                                    indicator_name=name,
+                                    indicator_name=indicator_name,
+                                    nb=count,
                                     *args)
         else:
             general_application_update(active_database, name, 
@@ -55,6 +61,7 @@ def update_indic(active_database: MarketLabDataBase, ressources: MarketLabRessou
                                     window=w, 
                                     parameters=parameters, 
                                     indicator_return=indic_return,
-                                    indicator_name=name)
+                                    nb=count,
+                                    indicator_name=indicator_name)
 
     

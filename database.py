@@ -288,7 +288,7 @@ class MarketLabDataBase:
         rows = cursor.execute(f"""
                 SELECT {column}
                 FROM {table}
-                ORDER BY open_time
+                ORDER BY open_time ASC
     """).fetchall()
         data = [r[0] for r in rows]
         return data
@@ -309,7 +309,7 @@ class MarketLabDataBase:
                 SELECT {column}
                 FROM {table}
                 WHERE {column} IS NOT NULL
-                ORDER BY open_time
+                ORDER BY open_time ASC
     """).fetchall()
         data = [r[0] for r in rows]
         return data
@@ -320,13 +320,19 @@ class MarketLabDataBase:
 
 
     def get_data_where_col_INN(self, col1, col_where_inn, table1):
-        r = self.cursor.execute(f"""SELECT {col1} FROM {table1} WHERE {col_where_inn} IS NOT NULL""").fetchall()
+        r = self.cursor.execute(f"""SELECT {col1} FROM {table1} WHERE {col_where_inn} IS NOT NULL ORDER BY open_time ASC""").fetchall()
         r = [i[0] for i in r]
         return r
 
     def get_data_where_col_IN(self, col1, col_where_in, table1):
-        r = self.cursor.execute(f"""SELECT {col1} FROM {table1} WHERE {col_where_in} IS NULL""").fetchall()
+        r = self.cursor.execute(f"""SELECT {col1} FROM {table1} WHERE {col_where_in} IS NULL OR {col_where_in} = 0 ORDER BY open_time ASC""").fetchall()
         r = [i[0] for i in r]
+        return r
+
+    def get_data_where_col_INN_in_range(self, data, col, table, nb):
+        r = self.cursor.execute(f"SELECT {data} FROM {table} WHERE {col} IS NOT NULL ORDER BY open_time DESC").fetchmany(nb)
+        r = [i[0] for i in r]
+        r.reverse()
         return r
 
     def get_hash_list(self) -> list:
@@ -431,7 +437,7 @@ class MarketLabDataBase:
         # write indicator values for matching open_time rows
         self.cursor.executemany(f"""
          UPDATE candles
-         SET "{name}" = ?
+         SET {name} = ?
          WHERE open_time = ?
         """, results)
 
@@ -441,7 +447,17 @@ class MarketLabDataBase:
             INSERT INTO indicators_metadata (indicator_name, function_name, parameters, hash, args, window)
             VALUES (?, ?, ?, ?, ?, ?)
         """, (name, function_name, json_para, h, json_args, window))
-            self.database_commit()
+        self.database_commit()
+
+    def add_update_indicator(self, name, results):
+
+        # write indicator values for matching open_time rows
+        self.cursor.executemany(f"""
+         UPDATE candles
+         SET {name} = ?
+         WHERE open_time = ?
+        """, results)
+        self.database_commit()
 
     def add_calculated_event(self, results: list, name: str, json_para, function_name, data_for_h, json_args, window):
         h = self.calculate_hash(data_for_h)
@@ -517,6 +533,14 @@ class MarketLabDataBase:
                         SELECT COUNT(DISTINCT {column})
                         FROM {table}
                         WHERE {column} IS NOT NULL""").fetchone()[0]
+        return nb
+
+    def count_new_data(self, table, column, window):
+        if not window: 
+            return None
+        nb = self.cursor.execute(f"SELECT COUNT(open_time) FROM {table} WHERE {column} IS NULL").fetchall()[0]
+        nb = nb[0]
+        nb -= window - 1
         return nb
 
     def get_indicator_metadata(self, name):

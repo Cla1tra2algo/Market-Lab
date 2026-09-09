@@ -463,10 +463,10 @@ def download_data(active_database: MarketLabDataBase, history, config, pointer, 
     history.append(f"{active_database.get_symbol()} {active_database.get_timeframe()} Downloaded ") 
 
 def update_data(active_database: MarketLabDataBase, ressources: MarketLabRessources):
-
     update_candles(active_database)
     update_indic(active_database, ressources)
-
+    active_database.database_commit()
+    
 
 
 # CALCULATE INDICATOR
@@ -1046,7 +1046,8 @@ def calculate_event(active_database: MarketLabDataBase,
     after_name = questionary.select("Do you want append selected parameters to the indicator name?", 
                                     choices=["Append selected parameters to the indicator name",
                                             "Do not append selected parameters to the indicator name"],
-                                            style=config).ask()
+                                            style=config,
+                                            pointer=pointer).ask()
     if after_name == "Append selected parameters to the indicator name":
         for i in range(len(parameters)):
             root_name += "_"+str(parameters[i])

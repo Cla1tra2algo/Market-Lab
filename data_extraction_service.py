@@ -14,6 +14,7 @@ def extraction_binance(active_database: MarketLabDataBase, start_timestamp, end_
 
     start_timestamp = int(start_timestamp)
 
+
     count = 0
     while True :
 
@@ -75,3 +76,6 @@ def extraction_binance(active_database: MarketLabDataBase, start_timestamp, end_
         last_timestamp = last[0]
         start_timestamp = last_timestamp + 1
 
+    active_database.database_commit()
+
+    return count
