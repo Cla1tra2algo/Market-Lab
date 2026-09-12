@@ -44,41 +44,55 @@ def median_price(data):
     return (high[-1] + low[-1]) / 2
 
 
-def close_above_open(cursor, columns):
-    """Create a status equal to 1 when close is above open, otherwise 0."""
-    close_column, open_column = columns
-    rows = cursor.execute(
-        f"SELECT open_time, \\"{close_column}\\", \\"{open_column}\\" FROM candles ORDER BY open_time"
-    ).fetchall()
-
-    status_columns = {row[1] for row in cursor.execute("PRAGMA table_info(status)")}
-    if "close_above_open" not in status_columns:
-        cursor.execute("ALTER TABLE status ADD COLUMN close_above_open")
-    cursor.executemany(
-        "UPDATE status SET close_above_open = ? WHERE open_time = ?",
-        [(int(close > open_), open_time) if close is not None and open_ is not None else (0, open_time)
-         for open_time, close, open_ in rows],
-    )
-    cursor.connection.commit()
+def close_above_open(data, window_open_times):
+    """Mark the current candle as positive or negative versus its open."""
+    close, open_ = data[0][-1], data[1][-1]
+    if close is None or open_ is None:
+        return ([], 1), ([], -1)
+    if close > open_:
+        return ([window_open_times[-1]], 1), ([], -1)
+    if close < open_:
+        return ([], 1), ([window_open_times[-1]], -1)
+    return ([], 1), ([], -1)
 
 
 indicator_dict = {
-    "median_price": {"name" : "median_price",
-                     "nb" : 0,
-                     "r" : [],
-                     "f" : "median_price",
-                     "fp" : [("high", 0, hash_high), ("low", 1, hash_low)]
-    }
+    "median_price": {
+        "name": "median_price",
+        "nb": 2,
+        "r": [
+            ("high", "Select the high series:", lambda value, available: (value in available, "Choose a listed column.")),
+            ("low", "Select the low series:", lambda value, available: (value in available, "Choose a listed column.")),
+        ],
+        "f": median_price,
+        "fp": [],
+        "w": (False, 1),
+        "return": "single",
+    },
 }
 
 event_dict = {
-    "close_above_open": (close_above_open, 2, ["close", "open"]),
+    "close_above_open": {
+        "name": "close_above_open",
+        "nb": 2,
+        "r": [
+            ("close", "Select the close series:", lambda value, available: (value in available, "Choose a listed column.")),
+            ("open", "Select the open series:", lambda value, available: (value in available, "Choose a listed column.")),
+        ],
+        "f": close_above_open,
+        "t": "general_app",
+        "fp": [],
+        "w": (False, 1),
+        "return": "index",
+    },
 }
 '''
 
 def import_custom_indic_to_base(ressources: MarketLabRessources, custom_file, custom_indic, base_indic):
 
-    CUSTOM_FILE = Path(__file__).resolve().parent / custom_file
+    CUSTOM_FILE = Path(custom_file).expanduser()
+    if not CUSTOM_FILE.is_absolute():
+        CUSTOM_FILE = Path.cwd() / CUSTOM_FILE
 
     spec = spec_from_file_location(custom_file, CUSTOM_FILE)
     module = module_from_spec(spec)
@@ -93,7 +107,9 @@ def import_custom_indic_to_base(ressources: MarketLabRessources, custom_file, cu
 
 def import_custom_indic(custom_file, indicator_dict):
 
-    CUSTOM_FILE = Path(__file__).resolve().parent / custom_file
+    CUSTOM_FILE = Path(custom_file).expanduser()
+    if not CUSTOM_FILE.is_absolute():
+        CUSTOM_FILE = Path.cwd() / CUSTOM_FILE
 
     spec = spec_from_file_location(custom_file, CUSTOM_FILE)
     module = module_from_spec(spec)
@@ -117,7 +133,13 @@ def import_custom_indic(custom_file, indicator_dict):
                 w = val.get('w', (False, 1))
                 ret = val.get('return', 'single')
                 args = val.get('args', None)
-                item = {'name': val.get('name', key), 'nb': nb, 'r': r, 'f': f, 'fp': fp, 'w': w, 'return': ret}
+                item = {
+                    'name': val.get('name', key), 'nb': nb, 'r': r, 'f': f,
+                    'fp': fp, 'w': w, 'return': ret,
+                    # The event menu reads this field even though the generic
+                    # calculator is currently the only supported event type.
+                    't': val.get('t', 'general_app'),
+                }
                 if args is not None:
                     item['args'] = args
                 out[key] = item
@@ -129,7 +151,10 @@ def import_custom_indic(custom_file, indicator_dict):
                     fn = getattr(module, fn, fn)
                 nb = val[1] if len(val) > 1 and isinstance(val[1], int) else (len(val[2]) if len(val) > 2 and isinstance(val[2], list) else 0)
                 r = val[2] if len(val) > 2 and isinstance(val[2], list) else []
-                out[key] = {'name': key, 'nb': nb, 'r': r, 'f': fn, 'fp': [], 'w': (False, 1), 'return': 'single'}
+                out[key] = {
+                    'name': key, 'nb': nb, 'r': r, 'f': fn, 'fp': [],
+                    'w': (False, 1), 'return': 'single', 't': 'general_app',
+                }
 
             else:
                 # unsupported entry
@@ -139,9 +164,113 @@ def import_custom_indic(custom_file, indicator_dict):
 
     return _normalize_registry(module, raw)
 
+
+def load_custom_module(module_path, indicators_dict_name="indicator_dict", events_dict_name="event_dict"):
+    """Load a custom module once and return canonical indicator/event registries.
+
+    This is deliberately the single importer used by registration, reload, and
+    database restoration.  Older modules using tuple definitions are normalized
+    here, so the rest of the application only sees the service registry shape.
+    """
+    path = Path(module_path).expanduser()
+    if not path.is_absolute():
+        path = Path.cwd() / path
+    path = path.resolve()
+    if not path.is_file() or path.suffix != ".py":
+        raise ValueError(f"Custom module not found: {path}")
+    spec = spec_from_file_location(f"market_lab_custom_{path.stem}", path)
+    if spec is None or spec.loader is None:
+        raise ValueError(f"Cannot load custom module: {path}")
+    module = module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    def normalize(name):
+        if not name:
+            return {}
+        raw = getattr(module, name, None)
+        if raw is None:
+            raise ValueError(f"Dictionary '{name}' is missing in {path.name}")
+        if not isinstance(raw, dict):
+            raise ValueError(f"Dictionary '{name}' must be a dict")
+        result = {}
+        for key, definition in raw.items():
+            # Reuse the canonical normalizer while retaining this already loaded
+            # module so function-name references resolve correctly.
+            if isinstance(definition, dict):
+                value = dict(definition)
+                function = value.get("f")
+                if isinstance(function, str):
+                    function = getattr(module, function, None)
+                value["f"] = function
+                value.setdefault("name", key)
+                value.setdefault("r", [])
+                value.setdefault("nb", len(value["r"]))
+                value.setdefault("fp", [])
+                value.setdefault("w", (False, 1))
+                value.setdefault("return", "single")
+                value.setdefault("t", "general_app")
+            elif isinstance(definition, (tuple, list)) and len(definition) >= 2:
+                function = definition[0]
+                if isinstance(function, str):
+                    function = getattr(module, function, None)
+                recommendations = definition[2] if len(definition) > 2 and isinstance(definition[2], list) else []
+                value = {"name": key, "f": function, "nb": definition[1], "r": recommendations,
+                         "fp": [], "w": (False, 1), "return": "single", "t": "general_app"}
+            else:
+                raise ValueError(f"Invalid definition for '{key}'")
+            if not isinstance(key, str) or not callable(value["f"]):
+                raise ValueError(f"'{key}' must provide a callable function")
+            if not isinstance(value["nb"], int) or value["nb"] < 0:
+                raise ValueError(f"'{key}' has an invalid parameter count")
+            if not isinstance(value["r"], list) or not isinstance(value["w"], (tuple, list)) or len(value["w"]) != 2:
+                raise ValueError(f"'{key}' has an invalid canonical definition")
+            result[key] = value
+        return result
+
+    return normalize(indicators_dict_name), normalize(events_dict_name), path
+
+
+def load_registered_custom_modules(db, ressources):
+    """Restore all custom definitions registered with *db* into resources.
+
+    Returns the restored indicator and event dictionaries; a missing module is
+    reported as a ValueError rather than silently leaving calculated metadata
+    unusable.
+    """
+    try:
+        rows = db.cursor.execute(
+            "SELECT custom_module, custom_module_path, custom_indicators_dict_name, custom_events_dict_name "
+            "FROM database_metadata WHERE for_marketlab = 1 AND custom_module IS NOT NULL"
+        ).fetchall()
+    except sqlite3.OperationalError:  # databases created before module paths
+        rows = db.cursor.execute(
+            "SELECT custom_module, custom_indicators_dict_name, custom_events_dict_name "
+            "FROM database_metadata WHERE for_marketlab = 1 AND custom_module IS NOT NULL"
+        ).fetchall()
+        rows = [(module, None, indic, event) for module, indic, event in rows]
+    indicators, events = {}, {}
+    for module, saved_path, indic_name, event_name in rows:
+        candidates = [saved_path, module, f"{module}.py"]
+        path = next((p for p in candidates if p and Path(p).expanduser().exists()), None)
+        if path is None:
+            raise ValueError(f"Registered custom module '{module}' is unavailable")
+        custom_indicators, custom_events, _ = load_custom_module(path, indic_name, event_name)
+        indicators.update(custom_indicators)
+        events.update(custom_events)
+    ressources.dictionary_indic = {**ressources.dictionary_indic, **indicators}
+    ressources.dictionary_event = {**ressources.dictionary_event, **events}
+    return indicators, events
+
 def create_custom_indicators_file(file_name):
 
-    CUSTOM_FILE = Path(__file__).resolve().parent / file_name
+    if not file_name.endswith(".py"):
+        file_name = f"{file_name}.py"
+
+    # Custom code belongs to the user's working directory, never the installed
+    # site-packages directory.
+    CUSTOM_FILE = Path(file_name).expanduser()
+    if not CUSTOM_FILE.is_absolute():
+        CUSTOM_FILE = Path.cwd() / CUSTOM_FILE
 
     if CUSTOM_FILE.exists():
         return True, ""
@@ -158,70 +287,10 @@ def register_custom_module(db, module_path: str, indicators_dict_name: str | Non
 
     Returns: (True, "") on success or (False, error_message) on failure.
     """
-    from importlib.util import spec_from_file_location, module_from_spec
-    from pathlib import Path
-
-    def _validate_dict(obj, kind: str):
-        if obj is None:
-            return False, f"{kind} dictionary is missing"
-        if not isinstance(obj, dict):
-            return False, f"{kind} object must be a dict, got {type(obj).__name__}"
-
-        errors = []
-        for key, val in obj.items():
-            if not isinstance(key, str):
-                errors.append(f"key {key!r} is not a string")
-                continue
-
-            if isinstance(val, dict):
-                if 'f' not in val:
-                    errors.append(f"entry '{key}' missing 'f' (function)")
-                if 'r' not in val:
-                    errors.append(f"entry '{key}' missing 'r' (recommended params)")
-                if 'nb' not in val:
-                    errors.append(f"entry '{key}' missing 'nb' (number of parameters)")
-            elif isinstance(val, (list, tuple)):
-                if len(val) < 2:
-                    errors.append(f"entry '{key}' tuple must contain at least (function, nb)")
-                else:
-                    fn = val[0]
-                    nb = val[1]
-                    if not (callable(fn) or isinstance(fn, str)):
-                        errors.append(f"entry '{key}' function must be callable or str name")
-                    if not isinstance(nb, int):
-                        errors.append(f"entry '{key}' nb must be int")
-            else:
-                errors.append(f"entry '{key}' has unsupported type {type(val).__name__}")
-
-        if errors:
-            return False, '; '.join(errors)
-        return True, ''
-
-    p = Path(module_path)
-    if not p.is_absolute():
-        p = Path(__file__).resolve().parent / module_path
-
-    if not p.exists():
-        return False, f"module file not found: {p}"
-
     try:
-        spec = spec_from_file_location(p.stem, p)
-        module = module_from_spec(spec)
-        spec.loader.exec_module(module)
+        _, _, p = load_custom_module(module_path, indicators_dict_name, events_dict_name)
     except Exception as e:
-        return False, f"failed to import module: {e}"
-
-    if indicators_dict_name:
-        indic_obj = getattr(module, indicators_dict_name, None)
-        ok, msg = _validate_dict(indic_obj, 'indicator')
-        if not ok:
-            return False, f"indicator dict validation failed: {msg}"
-
-    if events_dict_name:
-        event_obj = getattr(module, events_dict_name, None)
-        ok, msg = _validate_dict(event_obj, 'event')
-        if not ok:
-            return False, f"event dict validation failed: {msg}"
+        return False, f"custom module validation failed: {e}"
 
     if indicators_dict_name is None and events_dict_name is None:
         return False, "no dict names supplied"
@@ -243,9 +312,13 @@ def register_custom_module(db, module_path: str, indicators_dict_name: str | Non
                 pass
 
         cur = db.cursor
-        cur.execute("UPDATE database_metadata SET custom_module = ?, custom_events_dict_name = ?, custom_indicators_dict_name = ? WHERE for_marketlab = 1", (module_name, events_dict_name, indicators_dict_name))
+        # Path metadata makes restoration deterministic after reopening a DB.
+        columns = [row[1] for row in cur.execute("PRAGMA table_info(database_metadata)")]
+        if "custom_module_path" not in columns:
+            cur.execute("ALTER TABLE database_metadata ADD COLUMN custom_module_path TEXT")
+        cur.execute("UPDATE database_metadata SET custom_module = ?, custom_module_path = ?, custom_events_dict_name = ?, custom_indicators_dict_name = ? WHERE for_marketlab = 1", (module_name, str(p), events_dict_name, indicators_dict_name))
         if cur.rowcount == 0:
-            cur.execute("INSERT OR REPLACE INTO database_metadata (custom_module, custom_events_dict_name, custom_indicators_dict_name) VALUES (?, ?, ?)", (module_name, events_dict_name, indicators_dict_name))
+            cur.execute("INSERT OR REPLACE INTO database_metadata (custom_module, custom_module_path, custom_events_dict_name, custom_indicators_dict_name, for_marketlab) VALUES (?, ?, ?, ?, 1)", (module_name, str(p), events_dict_name, indicators_dict_name))
         db.database_commit()
     except Exception as e:
         return False, f"database update failed: {e}"

@@ -37,6 +37,7 @@ class MarketLabDataBase:
         symbol TEXT,
         timeframe TEXT,
         custom_module TEXT PRIMARY KEY,
+        custom_module_path TEXT,
         custom_events_dict_name TEXT,
         custom_indicators_dict_name TEXT)""")
 
@@ -217,6 +218,10 @@ class MarketLabDataBase:
     def get_last_timestamp(self):
         start_timestamp = self.cursor.execute(f"""SELECT MAX(open_time) FROM candles""").fetchone()[0]
         return start_timestamp
+
+    def get_last_spec_timestamp(self, name):
+        start = self.cursor.execute(f"SELECT MAX(open_time) FROM candles WHERE {name} IS NOT NULL").fetchone()[0]
+        return start
 
     def get_columns(self, table):
         rows = self.cursor.execute(f"""PRAGMA table_info({table})""").fetchall()
@@ -477,6 +482,16 @@ class MarketLabDataBase:
 
         self.database_commit()
 
+    def add_update_event(self, name, results):
+
+        # write indicator values for matching open_time rows
+        self.cursor.executemany(f"""
+         UPDATE status
+         SET {name} = ?
+         WHERE open_time = ?
+        """, results)
+        self.database_commit()
+
     def column_exists(self, table, column):
         self.cursor.execute(f"PRAGMA table_info({table})")
         return column in [row[1] for row in self.cursor.fetchall()]
@@ -538,7 +553,16 @@ class MarketLabDataBase:
     def count_new_data(self, table, column, window):
         if not window: 
             return None
-        nb = self.cursor.execute(f"SELECT COUNT(open_time) FROM {table} WHERE {column} IS NULL").fetchall()[0]
+
+        if table == "candles":
+            nb = self.cursor.execute(f"SELECT COUNT(open_time) FROM {table} WHERE {column} IS NULL").fetchall()[0]
+
+        else:
+            nb = self.cursor.execute(f"""SELECT COUNT(candles.open_time) FROM candles 
+                                     INNER JOIN {table}
+                                     ON candles.open_time = {table}.open_time
+                                     WHERE {table}.{column} IS NULL""").fetchall()[0]
+
         nb = nb[0]
         nb -= window - 1
         return nb
@@ -706,6 +730,11 @@ class MarketLabRessources:
             if self.dictionary_indic[i]["name"] == n:
                 return i
 
+    def get_event_name_with_function(self, n):
+        for i in self.dictionary_event.keys():
+            if self.dictionary_event[i]["name"] == n:
+                return i
+            
     def get_event_nb_parameters(self, name: str) -> int:
         nb = self.dictionary_event[name]
         nb = nb["nb"]
@@ -875,5 +904,4 @@ def validate_table_indicatorsmetadata(cursor):
         return 
     else:
         return True
-
 

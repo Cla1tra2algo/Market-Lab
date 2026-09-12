@@ -59,7 +59,7 @@ def cross(data, window_opentimes):
 
     return (corresponding_opentime_over, 1), (corresponding_opentime_under, -1)
 
-def over_under(data, window_opentimes, open_times):
+def over_under(data, window_opentimes):
 
     values1_window = list(data[0])
     values2_window = list(data[1])
@@ -67,7 +67,7 @@ def over_under(data, window_opentimes, open_times):
     corresponding_opentime_over = [] # récupération de l'index de l'open_time dans la liste des open times
     corresponding_opentime_under = [] # récupération de l'index de l'open_time dans la liste des open times
 
-    for i in range(len(open_times)):
+    for i in range(len(window_opentimes)):
 
         if values1_window[i] is not None and values2_window[i] is not None and values1_window[i] > values2_window[i]:
             corresponding_opentime_over.append(window_opentimes[i])                           # récupération de l'open_time qui correspond a la valeur max
@@ -91,7 +91,7 @@ def highest_lowest(data, window_opentimes):
     id = list(values_window).index(min(values_window)) # récupération de l'index de la plus grande valeur
     corresponding_opentime_lowest.append(window_opentimes[id])     # récupération de l'open_time qui correspond a la valeur max
     
-    return ([corresponding_opentime_highest], 1), ([corresponding_opentime_lowest], -1)
+    return (corresponding_opentime_highest, 1), (corresponding_opentime_lowest, -1)
 
 
 base_event_dict = {
@@ -137,8 +137,8 @@ base_event_dict = {
         "name": "peaks_detection",
         "nb": 1,
         "r": [("close", 
-               "Select serie:", 
-               lambda value, parameter_list: (True, None) if value in parameter_list else (False, f"❌ The serie must be one of the following: {parameter_list}")),],
+               "Select a series:", 
+               lambda value, parameter_list: (True, None) if value in parameter_list else (False, f"❌ The series must be one of the following: {parameter_list}")),],
         "f": peaks_detection,
         "t": "custom",
         "fp": [],
@@ -149,6 +149,4 @@ base_event_dict = {
                    lambda value: (True, None) if _isfloat(value) else (False, "❌ The prominence must be a float.")),]
     },
 }
-
-
 

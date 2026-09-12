@@ -11,28 +11,45 @@ def median_price(data):
     return (high[-1] + low[-1]) / 2
 
 
-def close_above_open(cursor, columns):
-    """Create a status equal to 1 when close is above open, otherwise 0."""
-    close_column, open_column = columns
-    rows = cursor.execute(
-        f"SELECT open_time, \"{close_column}\", \"{open_column}\" FROM candles ORDER BY open_time"
-    ).fetchall()
-
-    status_columns = {row[1] for row in cursor.execute("PRAGMA table_info(status)")}
-    if "close_above_open" not in status_columns:
-        cursor.execute("ALTER TABLE status ADD COLUMN close_above_open")
-    cursor.executemany(
-        "UPDATE status SET close_above_open = ? WHERE open_time = ?",
-        [(int(close > open_), open_time) if close is not None and open_ is not None else (0, open_time)
-         for open_time, close, open_ in rows],
-    )
-    cursor.connection.commit()
+def close_above_open(data, window_open_times):
+    """Mark the current candle as positive or negative versus its open."""
+    close, open_ = data[0][-1], data[1][-1]
+    if close is None or open_ is None:
+        return ([], 1), ([], -1)
+    if close > open_:
+        return ([window_open_times[-1]], 1), ([], -1)
+    if close < open_:
+        return ([], 1), ([window_open_times[-1]], -1)
+    return ([], 1), ([], -1)
 
 
 indicator_dict = {
-    "median_price": (median_price, 2, ["high", "low"]),
+    "median_price": {
+        "name": "median_price",
+        "nb": 2,
+        "r": [
+            ("high", "Select the high series:", lambda value, available: (value in available, "Choose a listed column.")),
+            ("low", "Select the low series:", lambda value, available: (value in available, "Choose a listed column.")),
+        ],
+        "f": median_price,
+        "fp": [],
+        "w": (False, 1),
+        "return": "single",
+    },
 }
 
 event_dict = {
-    "close_above_open": (close_above_open, 2, ["close", "open"]),
+    "close_above_open": {
+        "name": "close_above_open",
+        "nb": 2,
+        "r": [
+            ("close", "Select the close series:", lambda value, available: (value in available, "Choose a listed column.")),
+            ("open", "Select the open series:", lambda value, available: (value in available, "Choose a listed column.")),
+        ],
+        "f": close_above_open,
+        "t": "general_app",
+        "fp": [],
+        "w": (False, 1),
+        "return": "index",
+    },
 }

@@ -1,7 +1,6 @@
 
 from database import *
 from validation_of_user_entries import *
-import applications as app
 from display import *
 import numpy as np
 from numpy.lib.stride_tricks import sliding_window_view
@@ -14,9 +13,14 @@ def general_application(active_database: MarketLabDataBase,
                         parameters, 
                         indicator_return, indicator_name, *args):
 
-    last_timestamp = active_database.get_last_timestamp()
+    if isinstance(window, str) and window.upper() == "ALL":
+        window = active_database.count("candles", "open_time")
 
-    window = int(window)
+    window = require_valid_window(
+        window, active_database.count("candles", "open_time"), f"Indicator '{name}'"
+    )
+
+    last_timestamp = active_database.get_last_timestamp()
     cursor = active_database.cursor
 
     exists = active_database.column_exists("candles", name)
@@ -113,22 +117,40 @@ def general_application_update(active_database: MarketLabDataBase,
                         indicator_name,
                         nb,
                         *args):
+    # A full-series function (for example Savitzky-Golay) is not appendable:
+    # every output can change when a candle is appended. Recompute it exactly.
+    if indicator_return == "all":
+        return general_application(active_database, name, function, window, parameters,
+                                   indicator_return, indicator_name, *args)
+    if isinstance(window, str) and window.upper() == "ALL":
+        window = active_database.count("candles", "open_time")
 
+    window = require_valid_window(
+        window, active_database.count("candles", "open_time"), f"Indicator '{name}' update"
+    )
 
     rows = np.array([])
     mat = []
 
+    estimated_new_data = active_database.get_data_where_col_IN("open_time", name, "candles")
+    nb_estimated_new_data = len(estimated_new_data)
+    if nb_estimated_new_data == 0:
+        return []
+
+    # A new output still needs the preceding window - 1 candles as context.
+    required_rows = nb_estimated_new_data + window - 1
+
     for i in parameters:
         data = None
         data = active_database.get_data_by_open_time("candles", i)
-        data = data[-(nb+window-1):]
+        data = data[-required_rows:]
         data = np.array(data)
         mat.append(data)
 
     rows = np.array(mat)
 
     open_times = active_database.get_open_times()
-    open_times = open_times[-(nb+window-1):]
+    open_times = open_times[-required_rows:]
 
     total = len(open_times)
     
@@ -141,9 +163,6 @@ def general_application_update(active_database: MarketLabDataBase,
         windows_array.append(windows_list) 
 
     windows_array = np.array(windows_array)
-
-    print(len(windows_array[0]))
-    print("len open_time: "+str(len(open_times)))
 
     for i in range(len(windows_array[0])):  #boucle pour faire passer toutes les fenetres
 
@@ -164,7 +183,7 @@ def general_application_update(active_database: MarketLabDataBase,
             break
 
         else:
-            results.append((func_return, open_times[window + i - 2]))
+            results.append((func_return, open_times[window + i - 1]))
     
         if type(data_s[-1]) != str :
             data_s = np.append(data_s, func_return)
@@ -218,6 +237,7 @@ def compute_series(active_database: MarketLabDataBase,
 
     for i in range(start, end, step):
         if name_series[count][1] is False:
+            count += 1
             continue
         else:
             general_application(active_database=active_database, 
@@ -229,4 +249,3 @@ def compute_series(active_database: MarketLabDataBase,
                                 indicator_name=name,
                                 *args)
         count += 1
-

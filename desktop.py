@@ -61,6 +61,14 @@ active_database, ressources = data_base(pointer, logo, config=style, err_color=e
 active_database.database_commit()
 
 ressources.add_multiple_indicators(mf.INDICATOR_DICT, {})
+try:
+    custom_indicator_dict, custom_event_dict = load_registered_custom_modules(active_database, ressources)
+    indicator_dict = ressources.dictionary_indic
+    event_dict = ressources.dictionary_event
+except ValueError as error:
+    # The DB remains usable for its built-ins; custom metadata can be repaired
+    # by registering the module again from Settings.
+    questionary.print(f"⚠️ {error}", style=err_color)
 
 history = []
 
@@ -221,6 +229,10 @@ while True :
                         if merged_indicators is not None and merged_events is not None:
                             indicator_dict = merged_indicators
                             event_dict = merged_events
+                            # Calculation menus read registries from this active
+                            # resource object, not from the display-only copies.
+                            ressources.dictionary_indic = indicator_dict
+                            ressources.dictionary_event = event_dict
                             INDICATOR_LIST = list(indicator_dict.keys())
 
                         res = skip(pointer, config=style, action="🧩 Manage Custom Indicators and Events")
@@ -249,6 +261,12 @@ while True :
                         indic_dict=base_indicator_dict,
                         event_dict=base_event_dict
                     )
+                    try:
+                        custom_indicator_dict, custom_event_dict = load_registered_custom_modules(active_database, ressources)
+                        indicator_dict = ressources.dictionary_indic
+                        event_dict = ressources.dictionary_event
+                    except ValueError as error:
+                        questionary.print(f"⚠️ {error}", style=err_color)
 
                     
 
@@ -285,6 +303,4 @@ while True :
 
         else:
             print(""*80, end="\r")
-
-
 

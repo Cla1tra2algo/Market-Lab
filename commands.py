@@ -35,6 +35,7 @@ from graph_plot_service import *
 from manage_custom_indic_event_service import *
 from update_service import *
 
+
 import json as js
 
 DISPLAY_WIDTH = 100
@@ -258,7 +259,7 @@ def window_selection(active_database: MarketLabDataBase, config, err_color, root
             window = questionary.text("Window size (enter 'ALL' to choose a window size equal to the number of data):", style=config).ask()
 
             if window.upper() == "ALL":
-                window = x
+                window = "all"
                 break
 
             validation, err = validate_window(x, window)
@@ -333,6 +334,20 @@ def data_base(pointer, logo, config, err_color, indic_dict, event_dict):
         while True :
             symbol = input("Symbol (e.g. BTC or BTCUSDT): ").strip().upper()
 
+            try:
+                params = {
+                    "symbol": symbol,
+                    "interval": interval,
+                    "limit": 1,
+                    "startTime": datetime.now().timestamp() * 1000,
+                }
+                url = "https://api.binance.com/api/v3/klines"
+                response = requests.get(url, params=params, timeout=20)
+                response.raise_for_status()
+
+            except Exception as e:
+                questionary.print(f"Error occurred while downloading data: {e}. {symbol} might not be a valid symbol.", style=err_color)
+
             if symbol == "":
                 print(""*80, end="\r")
                 print("")
@@ -388,7 +403,10 @@ def select_start_date(active_database:MarketLabDataBase, config):
 
         if start["year"].upper() == "LAST":
             start_timestamp = active_database.get_last_timestamp() 
-            return int(start_timestamp * 1000)
+            if start_timestamp is None:
+                raise ValueError("No downloaded candles are available; choose a calendar date first.")
+            # Candle open times are already stored in milliseconds.
+            return int(start_timestamp)
 
         else: 
             validation, err = validate_date(start)
@@ -401,10 +419,14 @@ def select_start_date(active_database:MarketLabDataBase, config):
 
 def select_end_date(start_date, config, err_color):
 
+    start_date = start_date / 1000
+
+    ymj_date = datetime.datetime.fromtimestamp(start_date)
+
     while True:
-        start = questionary.form(year=questionary.text("Year: ", style=config),
-                                month=questionary.text("Month: ", style=config),
-                                day=questionary.text("Day: ", style=config)).ask()
+        start = questionary.form(year=questionary.text("Year: ", style=config, default=str(ymj_date.year)),
+                                month=questionary.text("Month: ", style=config, default=str(ymj_date.month)),
+                                day=questionary.text("Day: ", style=config, default=str(ymj_date.day))).ask()
 
         if start["year"].upper() == "TODAY":
             end_timestamp = datetime.datetime.today().timestamp()
@@ -416,9 +438,11 @@ def select_end_date(start_date, config, err_color):
             if validation is False:
                 questionary.print(f"{err}")
         
-            elif err < start_date:
-                start_date = start_date / 1000
-                questionary.print(f"❌ You must choose a date after the {datetime.datetime.fromtimestamp(start_date)}", style=err_color)
+            elif err < start_date * 1000:
+                questionary.print(
+                    f"❌ Choose a date after {datetime.datetime.fromtimestamp(start_date)}.",
+                    style=err_color,
+                )
             
             else:
                 return int(err)
@@ -463,8 +487,37 @@ def download_data(active_database: MarketLabDataBase, history, config, pointer, 
     history.append(f"{active_database.get_symbol()} {active_database.get_timeframe()} Downloaded ") 
 
 def update_data(active_database: MarketLabDataBase, ressources: MarketLabRessources):
+
+    values = ["open_time", 
+                "open", 
+                "high", 
+                "low", 
+                "close", 
+                "volume", 
+                "close_time", 
+                "quote_asset_vol", 
+                "number_of_trades", 
+                "taker_buy_base_asset_volume", 
+                "taker_buy_quote_asset_volume"
+                ]
+
+    calculated_indic = active_database.get_columns("candles")
+
+    for i in values:
+        try:
+            calculated_indic.remove(i)
+        except ValueError: 
+            pass
+
+    last_timestamp = []
+
+    for indic in calculated_indic:
+        last_timestamp.append((indic, active_database.get_last_spec_timestamp(indic)))
+ 
     update_candles(active_database)
-    update_indic(active_database, ressources)
+    update_indic(active_database, ressources, last_timestamp)
+    active_database.database_commit()
+    update_event(active_database, ressources)
     active_database.database_commit()
     
 
@@ -567,7 +620,7 @@ def indicator_parameters_genapp(active_database: MarketLabDataBase, nb_para,
                 display_parameters(forced_options, indications_color)
                 while True:
                     parameter = questionary.autocomplete(f"Choose a {fp[i]}", choices=forced_options, style=config).ask()
-                    if parameters not in forced_options:
+                    if parameter not in forced_options:
                         questionary.print(f"❌ Select a parameter from the list.")
                     else:
                         break
@@ -630,7 +683,7 @@ def window_series(config, err_color):
             if window_end > window_start:
                 break
             else:
-                questionary.print(f"❌ You must enter a value greater than the start of the serie (currantly {window_start})")
+                questionary.print(f"❌ Enter a value greater than the start of the series (currently {window_start}).")
         except ValueError:
             print(""*80, end="\r")
             print("")
@@ -783,12 +836,12 @@ def calculate_indic(active_database: MarketLabDataBase,
 
 # NAME DEFINITION --------------
     root_name = name
-    after_name = questionary.select("Do you want append selected parameters to the indicator name?", 
-                                    choices=["Append selected parameters to the indicator name",
-                                             "Do not append selected parameters to the indicator name"],
+    after_name = questionary.select("Do you want to append the selected parameters to the indicator name?", 
+                                    choices=["Append the selected parameters to the indicator name",
+                                             "Do not append the selected parameters to the indicator name"],
                                              style=config, pointer=pointer).ask()
     
-    if after_name == "Append selected parameters to the indicator name":
+    if after_name == "Append the selected parameters to the indicator name":
         root_name = append_parameters_to_name(parameters, root_name)
     questionary.print(root_name, style=indications_color)
 
@@ -1043,12 +1096,12 @@ def calculate_event(active_database: MarketLabDataBase,
         args_list = event_arg(args, args_verifications, args_prompt, config, err_color)
 
 # NAME
-    after_name = questionary.select("Do you want append selected parameters to the indicator name?", 
-                                    choices=["Append selected parameters to the indicator name",
-                                            "Do not append selected parameters to the indicator name"],
+    after_name = questionary.select("Do you want to append the selected parameters to the event name?", 
+                                    choices=["Append the selected parameters to the event name",
+                                            "Do not append the selected parameters to the event name"],
                                             style=config,
                                             pointer=pointer).ask()
-    if after_name == "Append selected parameters to the indicator name":
+    if after_name == "Append the selected parameters to the event name":
         for i in range(len(parameters)):
             root_name += "_"+str(parameters[i])
 
@@ -1131,7 +1184,12 @@ def calculate_event(active_database: MarketLabDataBase,
 def number_of_quantiles_interval(nb_of_candles, config, err_color):
 
     while True:
-        x_axis = int(questionary.text("Number of quantile intervals: ", style=config).ask())
+        raw_value = questionary.text("Number of quantile intervals: ", style=config).ask()
+        try:
+            x_axis = int(raw_value)
+        except (TypeError, ValueError):
+            questionary.print("❌ Enter a positive integer.", style=err_color)
+            continue
         validation, err = validate_quantile(x=nb_of_candles, w=x_axis)
 
         if validation is True:
@@ -1146,7 +1204,7 @@ def select_parameter(existing_para, config, err_color, index):
         if index == 1:
             parameter = questionary.autocomplete("Select a first parameter: ", choices=existing_para, style=config).ask()
         if index == 2:
-            parameter = questionary.autocomplete("Select a first parameter: ", choices=existing_para, style=config).ask()
+            parameter = questionary.autocomplete("Select a second parameter: ", choices=existing_para, style=config).ask()
         if parameter not in existing_para:
             questionary.print("❌ Select a parameter from the list.", style=err_color)      
         else:
@@ -1168,10 +1226,10 @@ def calculate_stats(active_database: MarketLabDataBase, pointer, config, indicat
     display_title("📊 Calculate Statistics", style="fg:blue")
 
     existing_parameters = active_database.get_columns("candles")
-    existing_parameters = existing_parameters.remove("open_time")
+    existing_parameters.remove("open_time")
 
     existing_status = active_database.get_columns("status")
-    existing_status = existing_status.remove("open_time")
+    existing_status.remove("open_time")
 
     nb_of_candles = len(active_database.get_open_times())
 
@@ -1182,13 +1240,13 @@ def calculate_stats(active_database: MarketLabDataBase, pointer, config, indicat
         return
 
     
-    if rep == "classic_chart":
+    if rep == "Classic chart":
         x_axis = number_of_quantiles_interval(nb_of_candles, config, err_color)
         display_parameters(existing_parameters, color=indications_color)
-        parameter = select_parameter(existing_parameters, config, err_color)
+        parameter = select_parameter(existing_parameters, config, err_color, 1)
 
         display_parameters(existing_status, color=indications_color)
-        status = select_status(existing_status)
+        status = select_status(existing_status, config, err_color)
 
         stat_onevar(active_database=active_database, 
                     status=status, 
@@ -1205,7 +1263,7 @@ def calculate_stats(active_database: MarketLabDataBase, pointer, config, indicat
         parameter_2 = select_parameter(existing_parameters, config, err_color, 2)
 
         display_parameters(existing_status, color=indications_color)
-        status = select_status(existing_status)
+        status = select_status(existing_status, config, err_color)
 
         stat_twovar(active_database=active_database, 
                     status=status, 
@@ -1369,7 +1427,7 @@ def delete_col(active_database: MarketLabDataBase, history, pointer, config, err
             name = questionary.autocomplete("Select an indicator:", choices=existing_parameters, style=config).ask()
 
             if name not in existing_parameters:
-                questionary.print("❌ Select a indicator from the list.", style=err_color)
+                questionary.print("❌ Select an indicator from the list.", style=err_color)
             else:
                 break
 
@@ -1425,100 +1483,15 @@ def load_custom_indicators_and_events(active_database: MarketLabDataBase,
                                       root_event_dict,
                                       dict_event_name,
                                       config):
-    model = {"name" : str,
-             "nb" : int,
-             "f" : function,
-             "t" : str,
-             "w" : tuple,
-             "return" : str}
-
-    while True:
-        validation, err = validate_custom_file(file)
-        if validation is False:
-            questionary.print(f"{err}", style=err_color)
-        else:
-            file, CUSTOM_FILE = validation, err
-            break
-
-    CUSTOM_FILE = Path(__file__).resolve().parent / file
-
-    spec = spec_from_file_location(file, CUSTOM_FILE)
-    module = module_from_spec(spec)
-    spec.loader.exec_module(module)
-
-# IMPORT INDICATORS
-    while True:
-        validation, err = validate_custom_dict_name(dict_name=dict_indic_name)
-        if validation is True:
-            break
-        else:
-            questionary.print(f"{err}")
-            choices = ["Try to import indicators with another dictionary name", "Cancel indicators importation and try events"]
-            res = questionary.select("Cancel the custom indicators importation and try to import custom events?", choices=choices, style=config).ask()
-
-            if res == choices[0]:
-                dict_indic_name = questionary.text("Choose another dictionary name and try to import custom indicators.", style=config).ask()
-            else:
-                break
-
-    custom_indic_dict = import_custom_indic(custom_file=file, indicator_dict=dict_indic_name)
-
-    if validation is True:
-        validation, err_1, err_2 = validate_custom_dict_form(custom_indic_dict, model)
-
-        if validation is True:
-            new_indic_dict = custom_indic_dict
-        else: 
-            for i in err_1:
-                questionary.print(f"{i}", style=err_color)
-            for i in err_2:
-                questionary.print(f"{i}", style=err_color)
-            new_indic_dict = root_indic_dict
-
-    else:
-        new_indic_dict = None
-
-# IMPORT EVENTS
-    while True:
-        validation, err = validate_custom_dict_name(dict_name=dict_indic_name)
-        if validation is True:
-            break
-        else:
-            questionary.print(f"{err}")
-            choices = ["Try to import events with another dictionary name", "Cancel events importation"]
-            res = questionary.select("Cancel the custom events importation?", choices=choices, style=config).ask()
-
-            if res == choices[0]:
-                while True:
-                    dict_indic_name = questionary.text("Choose another dictionary name and try to import custom indicators.", style=config).ask()
-                    validation, err = validate_name(active_database=active_database)
-                    if validation is True:
-                        break
-                    else:
-                        questionary.print(f"{err}", style=err_color)
-            else:
-                break
-
-    custom_event_dict = import_custom_indic(custom_file=file, indicator_dict=dict_indic_name)
-
-    if validation is True:
-        validation, err_1, err_2 = validate_custom_dict_form(custom_indic_dict, model)
-
-        if validation is True:
-            new_event_dict = custom_event_dict
-        else: 
-            for i in err_1:
-                questionary.print(f"{i}", style=err_color)
-            for i in err_2:
-                questionary.print(f"{i}", style=err_color)
-            new_event_dict = root_event_dict
-    else:
-        new_event_dict = None
-
-    if new_event_dict is None and new_indic_dict is None:
+    # The old flow validated a pre-service tuple format and even used the
+    # indicator dictionary name for events.  The shared loader accepts both
+    # legacy and canonical definitions and resolves both registries together.
+    try:
+        indicators, events, _ = load_custom_module(file, dict_indic_name, dict_event_name)
+    except (OSError, ValueError, ImportError) as error:
+        questionary.print(f"❌ {error}", style=err_color)
         return None
-
-    return new_indic_dict, new_event_dict
+    return indicators, events
 
 
 def manage_custom_indicators_and_events(active_database: MarketLabDataBase, 
@@ -1559,7 +1532,7 @@ def manage_custom_indicators_and_events(active_database: MarketLabDataBase,
 
     if rep == "Reload custom indicators":
         while True:
-            file = questionary.path("Database file (.db): ", default="marketlab_database_", style=config).ask()
+            file = questionary.path("Custom module file (.py): ", default=str(CUSTOM_FILE.name), style=config).ask()
             validation, err = validate_custom_file(file)
             if validation is True:
                 break
@@ -1567,11 +1540,13 @@ def manage_custom_indicators_and_events(active_database: MarketLabDataBase,
                 questionary.print(f"{err}", style=err_color)
 
         registries = load_custom_indicators_and_events(active_database=active_database,
+                                                       err_color=err_color,
                                                        file=file, 
                                                        root_indic_dict=root_indic_dict,
                                                        root_event_dict=root_event_dict,
                                                        dict_indic_name="indicator_dict",
-                                                       dict_event_name="event_dict")
+                                                       dict_event_name="event_dict",
+                                                       config=config)
         if registries is None:
             return None
         custom_indicator_dict, custom_event_dict = registries
@@ -1614,11 +1589,12 @@ def manage_custom_indicators_and_events(active_database: MarketLabDataBase,
             else:
                 return None
 
-        # Import the dicts into runtime
-        if indic_name:
-            custom_indicator_dict = import_custom_indic(file, indic_name)
-        if event_name:
-            custom_event_dict = import_custom_indic(file, event_name)
+        # Use the same canonical importer as registration and DB restoration.
+        try:
+            custom_indicator_dict, custom_event_dict, _ = load_custom_module(file, indic_name, event_name)
+        except ValueError as error:
+            questionary.print(f"Registration succeeded but reload failed: {error}", style=err_color)
+            return None
 
         questionary.print("Module registered and synced.", style="fg:green")
         return custom_indicator_dict, custom_event_dict
@@ -1688,17 +1664,17 @@ def take_look(active_database: MarketLabDataBase, ressources: MarketLabRessource
 
         f = ressources.get_indicator_function(copy).__name__
         nb = ressources.get_indicator_nb_parameters(copy)
-        r = ressources.get_event_recommended_parameters(copy)
+        r = ressources.get_indicator_recommended_parameters(copy)
         prompt = ressources.get_indicator_prompt(copy)
 
         questionary.print(f"Function: {f}", style=indications_color)
         questionary.print(f"Number of parameters: {nb}", style=indications_color)
-        questionary.print(f"Recommended papameters: {r}", style=indications_color)
+        questionary.print(f"Recommended parameters: {r}", style=indications_color)
         questionary.print(f"Prompt: {prompt}", style=indications_color)
 
     if look == "Available events functions":
 
-        function_list = ressources.get_event_dict().keys()
+        function_list = ressources.get_event_list()
         display_parameters(function_list, indications_color)
         while True:
             copy = questionary.autocomplete("Select an event function: ", choices=function_list, pointer=pointer, style=config).ask()
@@ -1708,14 +1684,14 @@ def take_look(active_database: MarketLabDataBase, ressources: MarketLabRessource
             else: 
                 break
 
-        f = ressources.get_indicator_function(copy).__name__
-        nb = ressources.get_indicator_nb_parameters(copy)
+        f = ressources.get_event_function(copy).__name__
+        nb = ressources.get_event_nb_parameters(copy)
         r = ressources.get_event_recommended_parameters(copy)
-        prompt = ressources.get_indicator_prompt(copy)
+        prompt = ressources.get_event_prompt(copy)
 
         questionary.print(f"Function: {f}", style=indications_color)
         questionary.print(f"Number of parameters: {nb}", style=indications_color)
-        questionary.print(f"Recommended papameters: {r}", style=indications_color)
+        questionary.print(f"Recommended parameters: {r}", style=indications_color)
         questionary.print(f"Prompt: {prompt}", style=indications_color)
 
     if look == "Status":
@@ -1757,6 +1733,3 @@ def action_history(history, heading_color="fg:cyan"):
     else:
         for i in range(len(history)):
             print(history[i])
-
-
-

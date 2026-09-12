@@ -16,7 +16,7 @@ def validate_identifier(value):
 def validate_name(active_database: MarketLabDataBase, name: str, table: str):
     existing = active_database.get_columns(table)
     if name in existing:
-        return False, "❌ This name is already associeted with an indicator"
+        return False, "❌ This name is already associated with an indicator."
     
     elif not validate_identifier(name):
         return False, "❌ Choose a name that contain only letters, numbers and underscores, without spaces or special symbols."
@@ -29,7 +29,7 @@ def validate_is_int(x):
         int(x)
         return True
     except ValueError:
-        return False, "❌ You Must enter only intergers"
+        return False, "❌ Enter an integer."
 
 def validate_is_str(x):
     try:
@@ -65,15 +65,34 @@ def validate_is_marketlab_database(x):
         return False, "❌ This database does not contain the right metadata to be used with MarketLab"
 
 def validate_window(x, w):
+    try:
+        window = int(w)
+    except (TypeError, ValueError):
+        return False, "❌ You must enter an integer greater than 0"
+    if window <= 0:
+        return False, "❌ You must enter an integer greater than 0"
+    if window > x:
+        return False, f"❌ Not enough candles for a window of {window}. Download more data or choose a window no larger than {x}."
+    return True, None
 
-    if validate_is_int(w) is False:
-        return False, "❌ You must enter an integer greater than 0"
-    elif int(w) <= 0:
-        return False, "❌ You must enter an integer greater than 0"
-    if x > int(w):
-        return True, f"❌ Not enough candles for a window of {w}. Choose a window size smaller than {x}."
-    else:
-        return False, None
+
+def require_valid_window(window, available_candles: int, calculation: str) -> int:
+    """Return a usable window or raise a clear error before NumPy is called."""
+    try:
+        window = int(window)
+    except (TypeError, ValueError) as error:
+        raise ValueError(f"{calculation}: window must be a positive integer.") from error
+
+    if window <= 0:
+        raise ValueError(f"{calculation}: window must be greater than zero.")
+    if available_candles == 0:
+        raise ValueError(f"{calculation}: no candles are available. Download data first.")
+    if window > available_candles:
+        raise ValueError(
+            f"{calculation}: window size {window} exceeds the {available_candles} available candle(s). "
+            "Download more data or choose a smaller window."
+        )
+    return window
 
 def validate_quantile(x, w):
     if x > w:
@@ -93,7 +112,7 @@ def validate_date(date: dict):
         day = int(date["day"])
 
     except ValueError:
-        return False, "❌ You Must enter only intergers"
+        return False, "❌ Enter an integer."
 
     try:
         start_timestamp = datetime.datetime(year, month, day)
@@ -188,6 +207,4 @@ def validate_custom_dict_name(dict_name, file, module):
     except :
         return False, f"❌ {dict_name} does not exists in {file}."
         
-
-
 
