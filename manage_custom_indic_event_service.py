@@ -1,5 +1,7 @@
 from pathlib import Path
 from importlib.util import module_from_spec, spec_from_file_location
+from inspect import signature
+import re
 from database import *
 import questionary
 
@@ -88,6 +90,9 @@ event_dict = {
 }
 '''
 
+_AUTO = object()
+_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z0-9_]*\Z")
+
 def import_custom_indic_to_base(ressources: MarketLabRessources, custom_file, custom_indic, base_indic):
 
     CUSTOM_FILE = Path(custom_file).expanduser()
@@ -99,6 +104,9 @@ def import_custom_indic_to_base(ressources: MarketLabRessources, custom_file, cu
     spec.loader.exec_module(module)
 
     custom_indicator_dict = getattr(module, custom_indic, {})
+
+    for name in custom_indicator_dict:
+        print(f"Imported custom indicator: {name}")
 
     base_indic = ressources.add_multiple_indicators(custom_indicator_dict, base_indic)
     
@@ -116,6 +124,9 @@ def import_custom_indic(custom_file, indicator_dict):
     spec.loader.exec_module(module)
 
     raw = getattr(module, indicator_dict, {})
+
+    for name in raw:
+        print(f"Imported custom indicator: {name}")
 
     def _normalize_registry(module, raw_registry):
         if not isinstance(raw_registry, dict):
@@ -165,7 +176,7 @@ def import_custom_indic(custom_file, indicator_dict):
     return _normalize_registry(module, raw)
 
 
-def load_custom_module(module_path, indicators_dict_name="indicator_dict", events_dict_name="event_dict"):
+def load_custom_module(module_path, indicators_dict_name=_AUTO, events_dict_name=_AUTO):
     """Load a custom module once and return canonical indicator/event registries.
 
     This is deliberately the single importer used by registration, reload, and
@@ -184,7 +195,15 @@ def load_custom_module(module_path, indicators_dict_name="indicator_dict", event
     module = module_from_spec(spec)
     spec.loader.exec_module(module)
 
-    def normalize(name):
+    # Omitting both names means "load whichever standard registries exist".
+    # Explicit None still means "skip this registry".
+    if indicators_dict_name is _AUTO and events_dict_name is _AUTO:
+        indicators_dict_name = "indicator_dict" if hasattr(module, "indicator_dict") else None
+        events_dict_name = "event_dict" if hasattr(module, "event_dict") else None
+        if not indicators_dict_name and not events_dict_name:
+            raise ValueError("Module must define indicator_dict and/or event_dict")
+
+    def normalize(name, kind):
         if not name:
             return {}
         raw = getattr(module, name, None)
@@ -214,20 +233,58 @@ def load_custom_module(module_path, indicators_dict_name="indicator_dict", event
                 if isinstance(function, str):
                     function = getattr(module, function, None)
                 recommendations = definition[2] if len(definition) > 2 and isinstance(definition[2], list) else []
+                if recommendations and all(isinstance(item, str) for item in recommendations):
+                    recommendations = [
+                        (item, f"Select {item}:",
+                         lambda value, available: (value in available, "Choose a listed column."))
+                        for item in recommendations
+                    ]
                 value = {"name": key, "f": function, "nb": definition[1], "r": recommendations,
                          "fp": [], "w": (False, 1), "return": "single", "t": "general_app"}
             else:
                 raise ValueError(f"Invalid definition for '{key}'")
-            if not isinstance(key, str) or not callable(value["f"]):
+            if not isinstance(key, str) or not _IDENTIFIER.fullmatch(key):
+                raise ValueError(f"'{key}' must be a valid identifier")
+            if not callable(value["f"]):
                 raise ValueError(f"'{key}' must provide a callable function")
             if not isinstance(value["nb"], int) or value["nb"] < 0:
                 raise ValueError(f"'{key}' has an invalid parameter count")
             if not isinstance(value["r"], list) or not isinstance(value["w"], (tuple, list)) or len(value["w"]) != 2:
                 raise ValueError(f"'{key}' has an invalid canonical definition")
+            if value["nb"] != len(value["r"]):
+                raise ValueError(f"'{key}' declares {value['nb']} parameters but defines {len(value['r'])}")
+            if not all(isinstance(item, (tuple, list)) and len(item) == 3 and callable(item[2]) for item in value["r"]):
+                raise ValueError(f"'{key}' parameter definitions must be (name, prompt, validator) triples")
+            if not isinstance(value["w"][0], bool) or not (isinstance(value["w"][1], int) or str(value["w"][1]).lower() == "all"):
+                raise ValueError(f"'{key}' has an invalid window definition")
+            if value["return"] not in {"single", "all", "index"}:
+                raise ValueError(f"'{key}' has an unsupported return mode")
+            if "args" in value and not all(isinstance(item, (tuple, list)) and len(item) == 3 and callable(item[2]) for item in value["args"]):
+                raise ValueError(f"'{key}' argument definitions must be (name, prompt, validator) triples")
+            try:
+                # Indicators receive data; events receive data and timestamps.
+                # Arguments are passed as one tuple when declared.
+                required = 1 if kind == "indicator" else 2
+                if value.get("args"):
+                    required += 1
+                signature(value["f"]).bind(*([None] * required))
+            except TypeError as error:
+                raise ValueError(f"'{key}' has an incompatible {kind} function signature: {error}") from error
+            # Registry key is the stable persisted identity. Avoid a successful
+            # first calculation that cannot later be resolved by update_data.
+            value["name"] = key
             result[key] = value
         return result
 
-    return normalize(indicators_dict_name), normalize(events_dict_name), path
+    indicators = normalize(indicators_dict_name, "indicator")
+    events = normalize(events_dict_name, "event")
+
+    for name in indicators:
+        print(f"Imported custom indicator: {name}")
+    for name in events:
+        print(f"Imported custom event: {name}")
+
+    return indicators, events, path
 
 
 def load_registered_custom_modules(db, ressources):
@@ -237,17 +294,27 @@ def load_registered_custom_modules(db, ressources):
     reported as a ValueError rather than silently leaving calculated metadata
     unusable.
     """
-    try:
-        rows = db.cursor.execute(
-            "SELECT custom_module, custom_module_path, custom_indicators_dict_name, custom_events_dict_name "
-            "FROM database_metadata WHERE for_marketlab = 1 AND custom_module IS NOT NULL"
-        ).fetchall()
-    except sqlite3.OperationalError:  # databases created before module paths
-        rows = db.cursor.execute(
-            "SELECT custom_module, custom_indicators_dict_name, custom_events_dict_name "
-            "FROM database_metadata WHERE for_marketlab = 1 AND custom_module IS NOT NULL"
-        ).fetchall()
-        rows = [(module, None, indic, event) for module, indic, event in rows]
+    db.cursor.execute("""CREATE TABLE IF NOT EXISTS custom_modules(
+        module_path TEXT PRIMARY KEY, module_name TEXT NOT NULL,
+        indicators_dict_name TEXT, events_dict_name TEXT,
+        registered_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+    rows = db.cursor.execute(
+        "SELECT module_name, module_path, indicators_dict_name, events_dict_name FROM custom_modules"
+    ).fetchall()
+    if not rows:
+        # One-time fallback for databases that used the former single-module
+        # fields before custom_modules was introduced.
+        try:
+            rows = db.cursor.execute(
+                "SELECT custom_module, custom_module_path, custom_indicators_dict_name, custom_events_dict_name "
+                "FROM database_metadata WHERE for_marketlab = 1 AND custom_module IS NOT NULL"
+            ).fetchall()
+        except sqlite3.OperationalError:
+            rows = db.cursor.execute(
+                "SELECT custom_module, custom_indicators_dict_name, custom_events_dict_name "
+                "FROM database_metadata WHERE for_marketlab = 1 AND custom_module IS NOT NULL"
+            ).fetchall()
+            rows = [(module, None, indic, event) for module, indic, event in rows]
     indicators, events = {}, {}
     for module, saved_path, indic_name, event_name in rows:
         candidates = [saved_path, module, f"{module}.py"]
@@ -255,8 +322,17 @@ def load_registered_custom_modules(db, ressources):
         if path is None:
             raise ValueError(f"Registered custom module '{module}' is unavailable")
         custom_indicators, custom_events, _ = load_custom_module(path, indic_name, event_name)
+        indicator_conflicts = set(indicators).intersection(custom_indicators)
+        event_conflicts = set(events).intersection(custom_events)
+        if indicator_conflicts or event_conflicts:
+            conflicts = sorted(indicator_conflicts | event_conflicts)
+            raise ValueError(f"Registered module '{module}' reuses custom definition name(s): {', '.join(conflicts)}")
         indicators.update(custom_indicators)
         events.update(custom_events)
+    builtin_conflicts = (set(ressources.dictionary_indic).intersection(indicators) |
+                         set(ressources.dictionary_event).intersection(events))
+    if builtin_conflicts:
+        raise ValueError(f"Custom definitions cannot replace built-ins: {', '.join(sorted(builtin_conflicts))}")
     ressources.dictionary_indic = {**ressources.dictionary_indic, **indicators}
     ressources.dictionary_event = {**ressources.dictionary_event, **events}
     return indicators, events
@@ -316,6 +392,19 @@ def register_custom_module(db, module_path: str, indicators_dict_name: str | Non
         columns = [row[1] for row in cur.execute("PRAGMA table_info(database_metadata)")]
         if "custom_module_path" not in columns:
             cur.execute("ALTER TABLE database_metadata ADD COLUMN custom_module_path TEXT")
+        cur.execute("""CREATE TABLE IF NOT EXISTS custom_modules(
+            module_path TEXT PRIMARY KEY, module_name TEXT NOT NULL,
+            indicators_dict_name TEXT, events_dict_name TEXT,
+            registered_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP)""")
+        cur.execute("""INSERT INTO custom_modules(module_path, module_name, indicators_dict_name, events_dict_name)
+                       VALUES (?, ?, ?, ?)
+                       ON CONFLICT(module_path) DO UPDATE SET
+                         module_name=excluded.module_name,
+                         indicators_dict_name=excluded.indicators_dict_name,
+                         events_dict_name=excluded.events_dict_name""",
+                    (str(p), module_name, indicators_dict_name, events_dict_name))
+        # Keep the legacy fields populated for old Market Lab versions. They
+        # represent only the most recently registered module.
         cur.execute("UPDATE database_metadata SET custom_module = ?, custom_module_path = ?, custom_events_dict_name = ?, custom_indicators_dict_name = ? WHERE for_marketlab = 1", (module_name, str(p), events_dict_name, indicators_dict_name))
         if cur.rowcount == 0:
             cur.execute("INSERT OR REPLACE INTO database_metadata (custom_module, custom_module_path, custom_events_dict_name, custom_indicators_dict_name, for_marketlab) VALUES (?, ?, ?, ?, 1)", (module_name, str(p), events_dict_name, indicators_dict_name))
@@ -361,29 +450,10 @@ def command_register_custom_module():
                 else:
                     return False, msg
 
-            # Sync imported dicts into runtime structures
-            # Load module and merge dicts into mf.INDICATOR_DICT and ev.base_event_dict
-            spec = spec_from_file_location(Path(module_file).stem, Path(module_file))
-            module = module_from_spec(spec)
-            spec.loader.exec_module(module)
-
-            if indic_name:
-                # normalize registry to canonical shape
-                custom_indic = import_custom_indic(module_file, indic_name)
-                # lazy import heavy modules
-                import math_formula as mf
-                import event as ev
-                ressources = MarketLabRessources(mf.INDICATOR_DICT, ev.base_event_dict)
-                mf.INDICATOR_DICT = ressources.add_multiple_indicators(custom_indic, mf.INDICATOR_DICT)
-
-            if events_name:
-                custom_events = import_custom_indic(module_file, events_name)
-                import math_formula as mf
-                import event as ev
-                ressources = MarketLabRessources(mf.INDICATOR_DICT, ev.base_event_dict)
-                ev.base_event_dict = ressources.add_multiple_event(custom_events, ev.base_event_dict)
-
-            questionary.print("Module registered and synced successfully.")
+            # The command has no active desktop resource object to mutate.
+            # Registration is durable; the normal desktop startup/reload flow
+            # loads it into the correct active resource set.
+            questionary.print("Module registered successfully. Reopen or reload the database to use it.")
             return True, ''
 
         except Exception as e:

@@ -102,20 +102,20 @@ def stat_twovar(active_database: MarketLabDataBase, status, data_1, data_2, inte
             borne_min_1 = bornes_1[n]
             borne_max_1 = bornes_1[n + 1]
 
-            nb_peaks = active_database.count_between_ab_cd_with_status(values_1, values_2, 
+            nb_peaks = active_database.count_between_ab_cd_with_status(data_1, data_2, 
                                                                        borne_min_1, borne_max_1,
                                                                        borne_min_2, borne_max_2,
                                                                        status,
                                                                        comarator_to_zero=">")
 
-            nb_lows = active_database.count_between_ab_cd_with_status(values_1, values_2, 
+            nb_lows = active_database.count_between_ab_cd_with_status(data_1, data_2, 
                                                                        borne_min_1, borne_max_1,
                                                                        borne_min_2, borne_max_2,
                                                                        status,
                                                                        comarator_to_zero=">")
 
             
-            nb_candles = active_database.count_between_ab_cd(values_1, values_2, 
+            nb_candles = active_database.count_between_ab_cd(data_1, data_2, 
                                                              borne_min_1, borne_max_1,
                                                              borne_min_2, borne_max_2)
             

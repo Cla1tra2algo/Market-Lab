@@ -29,7 +29,7 @@ def general_application(active_database: MarketLabDataBase,
         active_database.add_column(name, "candles")
     elif exists and active_database.get_data_where_col_equal_b(name, "candles", "open_time", last_timestamp) is not None:
         active_database.drop_column(name, "candles")
-        active_database.delete_values("indicator_metadata", name, "indicator_name")
+        active_database.delete_values("indicators_metadata", name, "indicator_name")
         active_database.database_commit()
         active_database.add_column(name, "candles")
 
@@ -42,7 +42,7 @@ def general_application(active_database: MarketLabDataBase,
 
     for i in range(len(parameters)):
         data = None
-        data = active_database.get_data_by_open_time(table="candles", column=parameters[i])
+        data = active_database.get_data_notnull(table="candles", column=parameters[i])
         data = np.array(data)
         mat.append(data)
 
@@ -142,7 +142,7 @@ def general_application_update(active_database: MarketLabDataBase,
 
     for i in parameters:
         data = None
-        data = active_database.get_data_by_open_time("candles", i)
+        data = active_database.get_data_notnull("candles", i)
         data = data[-required_rows:]
         data = np.array(data)
         mat.append(data)

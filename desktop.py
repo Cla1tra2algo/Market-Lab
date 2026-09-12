@@ -213,7 +213,11 @@ while True :
                     indications_color=indications_color
                     )
                     if custom_registries is not None:
-                        custom_indicator_dict, custom_event_dict = custom_registries
+                        loaded_indicators, loaded_events = custom_registries
+                        # A reload/register adds to the active module set; it
+                        # must not silently remove earlier custom definitions.
+                        custom_indicator_dict = {**custom_indicator_dict, **loaded_indicators}
+                        custom_event_dict = {**custom_event_dict, **loaded_events}
                         merged_indicators = run_safely(
                             merge_registries,
                             base_indicator_dict,
@@ -303,4 +307,3 @@ while True :
 
         else:
             print(""*80, end="\r")
-

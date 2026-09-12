@@ -246,9 +246,8 @@ def window_selection(active_database: MarketLabDataBase, config, err_color, root
     x = len(x)
 
     if window_bool is False:
-        if window_value == "all":
-            window = x
-            return window, root_name
+        if str(window_value).upper() == "ALL":
+            return window_value, root_name
         else: 
             window = window_value
             return window, root_name
@@ -336,10 +335,10 @@ def data_base(pointer, logo, config, err_color, indic_dict, event_dict):
 
             try:
                 params = {
-                    "symbol": symbol,
-                    "interval": interval,
+                    "symbol": symbol + "USDT",
+                    "interval": "1m",
                     "limit": 1,
-                    "startTime": datetime.now().timestamp() * 1000,
+                    "startTime": int((datetime.datetime.now().timestamp() - 61) * 1000)
                 }
                 url = "https://api.binance.com/api/v3/klines"
                 response = requests.get(url, params=params, timeout=20)
@@ -347,6 +346,7 @@ def data_base(pointer, logo, config, err_color, indic_dict, event_dict):
 
             except Exception as e:
                 questionary.print(f"Error occurred while downloading data: {e}. {symbol} might not be a valid symbol.", style=err_color)
+                continue
 
             if symbol == "":
                 print(""*80, end="\r")
@@ -513,11 +513,16 @@ def update_data(active_database: MarketLabDataBase, ressources: MarketLabRessour
 
     for indic in calculated_indic:
         last_timestamp.append((indic, active_database.get_last_spec_timestamp(indic)))
- 
+
+    questionary.print("Updating candles and indicators...", style="fg:blue")
     update_candles(active_database)
+    questionary.print("Candles updated.                          ", style="fg:green")
     update_indic(active_database, ressources, last_timestamp)
+    questionary.print("Indicators updated.                          ", style="fg:green")
     active_database.database_commit()
+    questionary.print("Updating events...", style="fg:blue")
     update_event(active_database, ressources)
+    questionary.print("Events updated.                          ", style="fg:green")
     active_database.database_commit()
     
 
@@ -1159,7 +1164,7 @@ def calculate_event(active_database: MarketLabDataBase,
             active_database.delete_values("event_metadata", n, value="event_name")
 
         if args:
-            ganeral_event_application(*args_list,
+            general_event_application(*args_list,
                 active_database=active_database, 
                                     name=root_name, 
                                     f=f, 
@@ -1167,7 +1172,7 @@ def calculate_event(active_database: MarketLabDataBase,
                                     parameters=parameters)
 
         else:
-            ganeral_event_application(active_database=active_database, 
+            general_event_application(active_database=active_database, 
                             name=root_name, 
                             f=f, 
                             window=window, 
@@ -1256,7 +1261,7 @@ def calculate_stats(active_database: MarketLabDataBase, pointer, config, indicat
     
     else:
         x_axis = number_of_quantiles_interval(nb_of_candles, config, err_color)
-        y_axis = number_of_quantiles_interval(nb_of_candles, config, err_color)  
+        y_axis = x_axis
 
         display_parameters(existing_parameters, color=indications_color)
         parameter_1 = select_parameter(existing_parameters, config, err_color, 1)
@@ -1539,14 +1544,20 @@ def manage_custom_indicators_and_events(active_database: MarketLabDataBase,
             else:
                 questionary.print(f"{err}", style=err_color)
 
-        registries = load_custom_indicators_and_events(active_database=active_database,
-                                                       err_color=err_color,
-                                                       file=file, 
-                                                       root_indic_dict=root_indic_dict,
-                                                       root_event_dict=root_event_dict,
-                                                       dict_indic_name="indicator_dict",
-                                                       dict_event_name="event_dict",
-                                                       config=config)
+        # Reload accepts an indicators-only, events-only, or combined module.
+        # Register it as well so the exact same module is restored next time
+        # this database is opened.
+        try:
+            custom_indicator_dict, custom_event_dict, _ = load_custom_module(file)
+            indic_name = "indicator_dict" if custom_indicator_dict else None
+            event_name = "event_dict" if custom_event_dict else None
+            ok, message = register_custom_module(active_database, file, indic_name, event_name)
+            if not ok:
+                raise ValueError(message)
+            registries = custom_indicator_dict, custom_event_dict
+        except (OSError, ValueError, ImportError) as error:
+            questionary.print(f"❌ {error}", style=err_color)
+            return None
         if registries is None:
             return None
         custom_indicator_dict, custom_event_dict = registries

@@ -1,6 +1,7 @@
 import sqlite3
 import json as js
 import hashlib
+import re
 
 def column_exists(cursor, table, column):
     rows = cursor.execute(f"PRAGMA table_info({table})").fetchall()
@@ -66,6 +67,18 @@ class MarketLabDataBase:
         args TEXT)""")
         self.database_commit()
 
+        # One database may use several independent custom modules.  The older
+        # database_metadata columns are retained for backwards compatibility,
+        # while this table is the authoritative registry for new databases.
+        self.cursor.execute("""CREATE TABLE IF NOT EXISTS custom_modules(
+            module_path TEXT PRIMARY KEY,
+            module_name TEXT NOT NULL,
+            indicators_dict_name TEXT,
+            events_dict_name TEXT,
+            registered_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+        )""")
+        self.database_commit()
+
         values = ["open_time", 
                     "open", 
                     "high", 
@@ -98,8 +111,13 @@ class MarketLabDataBase:
         safe_table = table.strip()
         safe_column = column.strip()
 
-        if not safe_table or not safe_column:
+        if safe_table not in {"candles", "status"}:
+            raise ValueError(f"Columns can only be added to candles or status, not {table!r}.")
+        if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", safe_column):
             raise ValueError("Table and column names must be non-empty.")
+        safe_type = column_type.upper()
+        if safe_type not in {"REAL", "TEXT", "INTEGER"}:
+            raise ValueError(f"Unsupported column type: {column_type!r}")
 
         # Avoid adding a column that already exists.
         if self.column_exists(safe_table, safe_column):
@@ -107,7 +125,7 @@ class MarketLabDataBase:
 
         # Quote identifiers to avoid SQL syntax errors for valid names.
         self.cursor.execute(
-            f'ALTER TABLE "{safe_table}" ADD COLUMN "{safe_column}" {column_type}'
+            f'ALTER TABLE "{safe_table}" ADD COLUMN "{safe_column}" {safe_type}'
         )
         self.conn.commit()
 
@@ -115,7 +133,7 @@ class MarketLabDataBase:
         # Implement DROP COLUMN by rebuilding the table without the column.
         # This follows the documented SQLite pattern and tries to be compatible
         # with a wide range of SQLite versions (avoids using ALTER TABLE DROP COLUMN).
-        if not table or not column:
+        if table not in {"candles", "status"} or not isinstance(column, str) or not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", column):
             raise ValueError("table and column must be provided")
 
         # Ensure column exists
@@ -125,7 +143,11 @@ class MarketLabDataBase:
 
         if column not in cols:
             # nothing to do
-            return
+            return False
+
+        # The time key is structural and must never be removed.
+        if column == "open_time":
+            raise ValueError("open_time cannot be dropped")
 
         keep_cols = [c for c in cols if c != column]
 
@@ -204,6 +226,7 @@ class MarketLabDataBase:
                     pass
 
             self.conn.commit()
+            return True
         except Exception:
             # Roll back on error and remove temp table if present
             try:
@@ -442,15 +465,19 @@ class MarketLabDataBase:
         # write indicator values for matching open_time rows
         self.cursor.executemany(f"""
          UPDATE candles
-         SET {name} = ?
+         SET "{name}" = ?
          WHERE open_time = ?
         """, results)
 
-        # insert or replace metadata for this indicator
-        if name not in self.get_data("indicators_metadata", "indicator_name"):
-            self.cursor.execute(f"""
+        # Recalculation is an update, not a second metadata record.  An UPSERT
+        # also recovers databases where an interrupted column replacement left
+        # metadata behind.
+        self.cursor.execute("""
             INSERT INTO indicators_metadata (indicator_name, function_name, parameters, hash, args, window)
             VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(indicator_name) DO UPDATE SET
+                function_name=excluded.function_name, parameters=excluded.parameters,
+                hash=excluded.hash, args=excluded.args, window=excluded.window
         """, (name, function_name, json_para, h, json_args, window))
         self.database_commit()
 
@@ -474,11 +501,15 @@ class MarketLabDataBase:
          WHERE open_time = ?
         """, results)
 
-        # insert or replace metadata for this event (include window)
-        self.cursor.execute(f"""
-        INSERT INTO events_metadata (event_name, function_name, parameters, hash, args, window)
-        VALUES (?, ?, ?, ?, ?, ?)
-    """, (name, function_name, json_para, h, json_args, window))
+        # See add_calculated_indicator: stale metadata must not make an event
+        # update fail with UNIQUE constraint failed.
+        self.cursor.execute("""
+            INSERT INTO events_metadata (event_name, function_name, parameters, hash, args, window)
+            VALUES (?, ?, ?, ?, ?, ?)
+            ON CONFLICT(event_name) DO UPDATE SET
+                function_name=excluded.function_name, parameters=excluded.parameters,
+                hash=excluded.hash, args=excluded.args, window=excluded.window
+        """, (name, function_name, json_para, h, json_args, window))
 
         self.database_commit()
 
@@ -727,12 +758,14 @@ class MarketLabRessources:
 
     def get_indicator_name_with_function(self, n):
         for i in self.dictionary_indic.keys():
-            if self.dictionary_indic[i]["name"] == n:
+            definition = self.dictionary_indic[i]
+            if definition["name"] == n or getattr(definition.get("f"), "__name__", None) == n:
                 return i
 
     def get_event_name_with_function(self, n):
         for i in self.dictionary_event.keys():
-            if self.dictionary_event[i]["name"] == n:
+            definition = self.dictionary_event[i]
+            if definition["name"] == n or getattr(definition.get("f"), "__name__", None) == n:
                 return i
             
     def get_event_nb_parameters(self, name: str) -> int:
@@ -850,11 +883,7 @@ class MarketLabRessources:
         return root_dict
 
     def add_multiple_event(self, dictionary: dict, root_dict: dict):
-        keys_list = dictionary.keys()
-        for key in keys_list:
-            ressources = dictionary[key]
-            root_dict = self.add_indicator(ressources, root_dict=root_dict)
-        return root_dict
+        return {**root_dict, **dictionary}
 
     def create_ressources(self, nb: int, r: list, f: function) -> dict:
         ressources = {
@@ -904,4 +933,3 @@ def validate_table_indicatorsmetadata(cursor):
         return 
     else:
         return True
-

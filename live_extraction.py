@@ -1,74 +1,52 @@
+"""Binance kline streaming that persists completed candles in Market Lab DBs."""
+from __future__ import annotations
+
 import json
-import sqlite3
 from websocket import WebSocketApp
 
-# ====================================================
-# PARAMETRES
-# ====================================================
-
-DB_NAME = "market.db"
-
-SYMBOL = "btcusdt"
-INTERVAL = "1m"
-
-URL = f"wss://stream.binance.com:9443/ws/{SYMBOL}@kline_{INTERVAL}"
-
-# ====================================================
-# SQLITE
-# ====================================================
+from database import MarketLabDataBase
 
 
-# ====================================================
-# CALLBACKS
-# ====================================================
+def save_kline(active_database: MarketLabDataBase, candle: dict) -> bool:
+    """Store a completed Binance kline, returning whether it was persisted.
 
-def on_open(ws):
-    print("Connexion au WebSocket établie.")
-
-
-def on_close(ws, close_status_code, close_msg):
-    print("Connexion fermée.")
-    print(close_status_code)
-    print(close_msg)
-
-
-def on_error(ws, error):
-    print(error)
-
-
-def on_message(ws, message):
-
-    data = json.loads(message)
-
-    if data["e"] != "kline":
-        return
-
-    candle = data["k"]
-
-    print(
-        f"Prix : {candle['c']} | "
-        f"Volume : {candle['v']} | "
-        f"Close : {candle['x']}"
-    )
-
-    # Sauvegarde uniquement lorsque la bougie est terminée
-    if not candle["x"]:
-        return
+    ``INSERT OR IGNORE`` in :meth:`MarketLabDataBase.insert_download_data`
+    makes duplicate websocket messages safe to process.
+    """
+    if not candle.get("x", False):
+        return False
+    open_time = int(candle["t"])
+    values = [
+        open_time, float(candle["o"]), float(candle["h"]), float(candle["l"]),
+        float(candle["c"]), float(candle["v"]), int(candle["T"]),
+        float(candle["q"]), int(candle["n"]), float(candle["V"]), float(candle["Q"]),
+    ]
+    active_database.insert_download_data(values, open_time)
+    active_database.database_commit()
+    return True
 
 
-    print("Nouvelle bougie enregistrée.\n")
+def stream_live_candles(active_database: MarketLabDataBase, *, symbol: str | None = None,
+                        interval: str | None = None, run_forever: bool = True):
+    """Create a websocket client bound to a Market Lab database.
+
+    The client is returned when ``run_forever`` is false, which also makes the
+    callback straightforward to exercise in tests or embed in a GUI.
+    """
+    symbol = (symbol or active_database.get_symbol()).lower()
+    interval = interval or active_database.get_timeframe()
+    url = f"wss://stream.binance.com:9443/ws/{symbol}@kline_{interval}"
+
+    def on_message(_ws, message):
+        data = json.loads(message)
+        if data.get("e") == "kline":
+            save_kline(active_database, data["k"])
+
+    ws = WebSocketApp(url, on_message=on_message)
+    if run_forever:
+        ws.run_forever()
+    return ws
 
 
-# ====================================================
-# LANCEMENT
-# ====================================================
-
-ws = WebSocketApp(
-    URL,
-    on_open=on_open,
-    on_message=on_message,
-    on_error=on_error,
-    #on_close=on_close
-)
-
-ws.run_forever()
+if __name__ == "__main__":
+    raise SystemExit("Open a Market Lab database and call stream_live_candles(database).")

@@ -77,20 +77,18 @@ def update_event(active_database: MarketLabDataBase, ressources: MarketLabRessou
         event_name = ressources.get_event_name_with_function(function_name)
         f = ressources.get_event_function(event_name)
         event_return = ressources.get_event_return(event_name)
+
         if args and args != ["0"]:
-            general_event_application_update(active_database=active_database, name=name, 
-                                    function=f, 
-                                    window=w, 
-                                    parameters=parameters, 
-                                    indicator_return=event_return,
-                                    indicator_name=event_name,
-                                    nb=count,
-                                    *args)
+            general_event_application(*args,
+                                      active_database=active_database,
+                                      name=name,
+                                      f=f,
+                                      window=w,
+                                      parameters=parameters)
         else:
-            general_event_application_update(active_database, name, 
-                                    function=f, 
-                                    window=w, 
-                                    parameters=parameters, 
-                                    indicator_return=event_return,
-                                    nb=count,
-                                    indicator_name=event_name)
+            general_event_application(active_database=active_database, 
+                                       name=name,
+                                       f=f,
+                                       window=w,
+                                       parameters=parameters)   
+                            

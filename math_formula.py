@@ -38,11 +38,11 @@ def vwema(data):
     sumv = 0.
     sump = 0.
 
-    vol = data[0]
-    price = data[1]
+    vol = data[1]
+    price = data[0]
     power = 1.5
 
-    for i in range(vol.size):
+    for i in range(len(vol)):
         sumv += vol[i] 
 
     if sumv == 0:
@@ -610,9 +610,11 @@ def william(data):
     return wil
 
 def filter_savgol(parameters, args):
-
-    window_length = int(args[0][0])
-    polyorder = int(args[0][1])
+    # Service callers pass arguments as positional values; older callers passed
+    # a nested list. Support both shapes.
+    values = args[0] if len(args) == 1 and isinstance(args[0], (list, tuple)) else args
+    window_length = int(values[0])
+    polyorder = int(values[1])
 
     data = parameters[0]
 
@@ -654,7 +656,7 @@ INDICATOR_DICT = {
     "correlation": {"name" : "correlation",
                     "nb" : 2,
                     "r" : [("close", 
-                            "Select a fisrt value to apply correlation: ", 
+                            "Select a first value to apply correlation: ", 
                             lambda x, para_list: (True, None) if x in para_list else (False, "❌ You must select a value from the list")),
                             ("volume", 
                              "Select a second value to apply correlation: ",
@@ -925,7 +927,7 @@ INDICATOR_DICT = {
                     "w" : (False, 1),
                     "return": "single"},
 
-        "filter_savgol": {"name" : "filter_savgol",
+    "filter_savgol": {"name" : "filter_savgol",
                       "r" : [("close", 
                               "Select a column to filter: ", 
                               lambda x, parameter_list: (True, None) if x in parameter_list else (False, f"❌ The parameter must be one of the following: {parameter_list}"))],

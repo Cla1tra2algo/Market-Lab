@@ -156,7 +156,9 @@ def validate_marketlad_database(file):
         return False
 
 def validate_custom_file(file: str):
-    CUSTOM_FILE = Path(__file__).resolve().parent / file
+    CUSTOM_FILE = Path(file).expanduser()
+    if not CUSTOM_FILE.is_absolute():
+        CUSTOM_FILE = Path.cwd() / CUSTOM_FILE
     if not CUSTOM_FILE.exists():
         return False, "❌ This file does not exists"
     elif CUSTOM_FILE.suffix.lower() != ".py":
@@ -207,4 +209,3 @@ def validate_custom_dict_name(dict_name, file, module):
     except :
         return False, f"❌ {dict_name} does not exists in {file}."
         
-

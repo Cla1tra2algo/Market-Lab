@@ -1,0 +1,34 @@
+[project]
+name = "market-lab"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "matplotlib>=3.7.0",
+    "numpy>=1.26.0,<3",
+    "questionary>=2.0.0",
+    "requests>=2.31.0",
+    "rich>=13.0.0",
+    "scipy>=1.11.0,<2",
+    "websocket-client>=1.8.0",
+]
+
+[project.scripts]
+market-lab = "market_lab.desktop:main"
+
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+py-modules = [
+    "applications", "commands", "data_extraction_service", "database", "desktop",
+    "display", "event", "events_service", "general_application", "general_event_application",
+    "graph_plot", "graph_plot_service", "indicators_service", "live_extraction", "manage_custom_indic_event_service",
+    "market_lab_logo", "math_formula", "stat_making", "stat_service", "update_service", "validation_of_user_entries"
+]
+
+[tool.setuptools.packages.find]
+where = ["src"]
