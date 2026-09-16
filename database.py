@@ -650,7 +650,7 @@ class MarketLabRessources:
             r = r["r"]
             r = [l[0] for l in r]
             return r
-        except IndexError, KeyError:
+        except (IndexError, KeyError):
             return None
 
     def get_indicator_prompt(self, name: str) -> list:
@@ -659,7 +659,7 @@ class MarketLabRessources:
             r = r["r"]
             r = [l[1] for l in r]
             return r
-        except IndexError, KeyError:
+        except (IndexError, KeyError):
             return None
 
     def get_indicator_prompt_verification(self, name: str) ->list:
@@ -668,7 +668,7 @@ class MarketLabRessources:
             r = r["r"]
             r = [l[2] for l in r]
             return r
-        except IndexError, KeyError:
+        except (IndexError, KeyError):
             return None
 
 
@@ -685,7 +685,7 @@ class MarketLabRessources:
                 return None
             fp = [r[0] for r in fp]
             return fp
-        except IndexError:
+        except (IndexError, KeyError):
             return None
 
     def get_indicator_index_forced_parameter(self, name):
@@ -696,7 +696,7 @@ class MarketLabRessources:
                 return None
             fp = [r[1] for r in fp]
             return fp
-        except IndexError, KeyError:
+        except (IndexError, KeyError):
             return None
 
     def get_indicator_hash_fp(self, name):
@@ -707,7 +707,7 @@ class MarketLabRessources:
         try:
             h = [r[2] for r in h]
             return h
-        except IndexError, KeyError:
+        except  (KeyError, IndexError):
             return None
 
     def get_indicator_window_bool(self, name):
@@ -726,7 +726,7 @@ class MarketLabRessources:
             args = args["args"]
             args = [r[0] for r in args]
             return args
-        except KeyError, IndexError:
+        except (KeyError, IndexError):
             return None
 
     def get_indicator_args_prompt(self, name):
@@ -735,7 +735,7 @@ class MarketLabRessources:
             args = args["args"]
             args = [r[1] for r in args]
             return args
-        except KeyError, IndexError:
+        except (KeyError, IndexError):
             return None
 
     def get_indicator_args_verification(self, name):
@@ -744,7 +744,7 @@ class MarketLabRessources:
             args = args["args"]
             args = [r[2] for r in args]
             return args
-        except KeyError, IndexError:
+        except (KeyError, IndexError):
             return None
 
     def get_indicator_return(self, name):
@@ -821,7 +821,7 @@ class MarketLabRessources:
             args_list = self.dictionary_event[name]["args"]
             args_list = [r[0] for r in args_list]
             return args_list
-        except KeyError, IndexError:
+        except (KeyError, IndexError):
             return None
 
     def get_event_args_prompt(self, name):
@@ -829,7 +829,7 @@ class MarketLabRessources:
             args_list = self.dictionary_event[name]["args"]
             args_list = [r[1] for r in args_list]
             return args_list
-        except IndexError, KeyError:
+        except (IndexError, KeyError):
             return None
 
     def get_event_args_verif(self, name):
@@ -837,7 +837,7 @@ class MarketLabRessources:
             args_list = self.dictionary_event[name]["args"]
             args_list = [r[2] for r in args_list]
             return args_list
-        except IndexError, KeyError:
+        except (IndexError, KeyError):
             return None
 
     def get_event_window_bool(self, name):

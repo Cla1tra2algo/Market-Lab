@@ -1,7 +1,7 @@
 [project]
-name = "market-lab"
-version = "0.1.0"
-description = "Add your description here"
+name = "MarketLab"
+version = "0.1.5"
+description = "Python tool to download data of financial market such as price, candales, volume from BINANCE and computing indicators. Long terme project is to build a neural network to spot patterns over a large amount of data and build a AI trading agent with tensortrade."
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -13,9 +13,9 @@ dependencies = [
     "scipy>=1.11.0,<2",
     "websocket-client>=1.8.0",
 ]
-
 [project.scripts]
-market-lab = "market_lab.desktop:main"
+marketlab = "market_lab.desktop:main"
+the-marketlab-project = "market_lab.desktop:main"
 
 [build-system]
 requires = ["setuptools>=69", "wheel"]
@@ -32,3 +32,4 @@ py-modules = [
 
 [tool.setuptools.packages.find]
 where = ["src"]
+include = ["market_lab*", "MarketLab*"]
