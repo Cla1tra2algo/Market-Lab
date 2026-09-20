@@ -14,7 +14,7 @@ def _resolve_event_window(window, available: int, event_name: str) -> int:
 def general_event_application(*args: list, 
                               active_database: MarketLabDataBase, 
                               name: str, 
-                              f: function, 
+                              f,
                               window, 
                               parameters: list):
 

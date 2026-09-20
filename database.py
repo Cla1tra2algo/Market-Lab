@@ -672,7 +672,7 @@ class MarketLabRessources:
             return None
 
 
-    def get_indicator_function(self, name: str) -> function:
+    def get_indicator_function(self, name: str):
         f = self.dictionary_indic[name]
         f = f["f"]
         return f
@@ -799,7 +799,7 @@ class MarketLabRessources:
         r = [j[2] for j in r]
         return r
 
-    def get_event_function(self, name: str) -> function:
+    def get_event_function(self, name: str):
         f = self.dictionary_event[name]
         f = f["f"]
         return f
@@ -861,9 +861,9 @@ class MarketLabRessources:
         f = ressources["f"]         # function
         fp = ressources["fp"]
 
-                                    #                                          (para_2: str, prompt: str, valisation: function lambda),
+                                    #                                          (para_2: str, prompt: str, validation: Callable[[str], bool]),
                                     #                                           ...
-                                    #                                          (para_n: str, prompt: str, validation: function lambda)]}
+                                    #                                          (para_n: str, prompt: str, validation: Callable[[str], bool]) ]}
         # remove deprecated/optional keys that should not be persisted
         if 't' in ressources:
             ressources = {k: v for k, v in ressources.items() if k != 't'}
@@ -885,7 +885,7 @@ class MarketLabRessources:
     def add_multiple_event(self, dictionary: dict, root_dict: dict):
         return {**root_dict, **dictionary}
 
-    def create_ressources(self, nb: int, r: list, f: function) -> dict:
+    def create_ressources(self, nb: int, r: list, f) -> dict:
         ressources = {
             "name" : f.__name__,
             "r" : r,

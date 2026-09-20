@@ -224,7 +224,7 @@ def compute_series(active_database: MarketLabDataBase,
                    name_series: list, 
                    window_series: tuple, 
                    parameters: list,
-                   indic_function: function,
+                   indic_function,
                    index: int,
                    indicator_return: str,
                    *args):

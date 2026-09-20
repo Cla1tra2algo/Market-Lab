@@ -21,31 +21,49 @@ The built-in indicator catalogue includes moving averages, VWEMA, correlation, A
 
 Runtime dependencies are declared in `pyproject.toml`: `matplotlib`, `numpy`, `questionary`, `requests`, `rich`, `scipy`, and `websocket-client`.
 
-## Install
+## Install and run
 
-From the repository root, either use `uv`:
+Install Market Lab directly with pip:
 
 ```bash
-uv sync
+python -m pip install the-marketlab-project
 ```
 
-or create a virtual environment and install the dependencies with pip:
+The actual runtime flow is to open a Python terminal and import the package entry point:
+
+```bash
+python
+>>> from market_lab import main
+>>> main()
+```
+
+This is the recommended way to run the packaged application after installation. If you want to start the app from a local checkout instead, you can also use the repository launcher:
+
+```bash
+python run_marketlab.py
+```
+
+For a clean local setup, you may still create a virtual environment first:
 
 ```bash
 python -m venv .venv
 source .venv/bin/activate  # Windows: .venv\Scripts\activate
-python -m pip install matplotlib numpy questionary requests rich scipy websocket-client
+python -m pip install the-marketlab-project
+python
+>>> from market_lab import main
+>>> main()
 ```
 
-## Run Market Lab
+At launch, choose **Create a database** or **Open a database**. When creating one, enter a base symbol such as `BTC` (Market Lab appends `USDT`) and choose a supported Binance timeframe. Then use the main menu:
 
-Start the interactive application from the repository root:
+1. **Download Data** — retrieve all available history or a selected date range.
+2. **Calculate Indicators** — choose a formula, its input columns, arguments, and window.
+3. **Calculate Events** — choose a rule and the columns it should inspect.
+4. **Plot** or **Calculate Statistics** — explore saved data.
+5. **Update Data** — download newer candles and attempt to extend saved calculations.
 
-```bash
-python desktop.py
-```
+Download data before calculating an indicator or event. A window must contain no more candles than are available.
 
-The console entry point in the current package configuration is only a placeholder, so use `python desktop.py` for the full application.
 
 At launch, choose **Create a database** or **Open a database**. When creating one, enter a base symbol such as `BTC` (Market Lab appends `USDT`) and choose a supported Binance timeframe. Then use the main menu:
 
@@ -83,7 +101,8 @@ Use **Settings → Manage Custom Indicators and Events → Create custom_indicat
 
 | File | Role |
 | --- | --- |
-| `desktop.py` | Interactive terminal user interface and main entry point. |
+| `run_marketlab.py` | Recommended local launcher for opening the app. |
+| `desktop.py` | Interactive terminal user interface and main application entry point. |
 | `commands.py` | Menu workflows for download, calculations, plotting, statistics, and custom-module management. |
 | `database.py` | SQLite schema, metadata, and data-access helpers. |
 | `data_extraction_service.py` | Binance candle downloader. |

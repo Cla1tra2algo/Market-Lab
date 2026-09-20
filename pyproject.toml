@@ -1,6 +1,6 @@
 [project]
-name = "MarketLab"
-version = "0.1.5"
+name = "the-marketlab-project"
+version = "0.1.6"
 description = "Python tool to download data of financial market such as price, candales, volume from BINANCE and computing indicators. Long terme project is to build a neural network to spot patterns over a large amount of data and build a AI trading agent with tensortrade."
 readme = "README.md"
 requires-python = ">=3.11"

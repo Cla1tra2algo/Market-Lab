@@ -93,7 +93,7 @@ def _validate_custom_registry(registry, registry_name, expected_function_paramet
         if not _identifier_is_valid(name):
             raise ValueError(f"Invalid {registry_name} name: {name!r}.")
         if not isinstance(definition, tuple) or len(definition) != 3:
-            raise ValueError(f"{name!r} must be a tuple: (function, parameter_count, recommendations).")
+            raise ValueError(f"{name!r} must be a tuple: (callable, parameter_count, recommendations).")
         function, parameter_count, recommendations = definition
         if not callable(function) or not isinstance(parameter_count, int) or parameter_count < 1:
             raise ValueError(f"Invalid definition for {name!r}.")
