@@ -29,30 +29,14 @@ Install Market Lab directly with pip:
 python -m pip install the-marketlab-project
 ```
 
-The actual runtime flow is to open a Python terminal and import the package entry point:
+Then open a Python terminal and run:
 
-```bash
-python
->>> from market_lab import main
->>> main()
+```python
+from market_lab import main
+main()
 ```
 
-This is the recommended way to run the packaged application after installation. If you want to start the app from a local checkout instead, you can also use the repository launcher:
-
-```bash
-python run_marketlab.py
-```
-
-For a clean local setup, you may still create a virtual environment first:
-
-```bash
-python -m venv .venv
-source .venv/bin/activate  # Windows: .venv\Scripts\activate
-python -m pip install the-marketlab-project
-python
->>> from market_lab import main
->>> main()
-```
+This is the supported way to launch the packaged application after installation.
 
 At launch, choose **Create a database** or **Open a database**. When creating one, enter a base symbol such as `BTC` (Market Lab appends `USDT`) and choose a supported Binance timeframe. Then use the main menu:
 
