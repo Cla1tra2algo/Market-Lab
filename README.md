@@ -1,21 +1,21 @@
 # Market Lab
 
-Market Lab is an interactive Python application for exploring Binance spot-candle data. It stores downloaded OHLCV data in SQLite, calculates technical indicators, marks events, plots series, and produces simple quantile-based statistics. It is intended for research and experimentation; it does not place orders or provide trading advice.
+Market Lab is an interactive Python application for manipulating Binance crypto-market data. It stores downloaded OHLCV data in SQLite, calculates various technical indicators, marks events such as a cross between two series, plots series, and produces simple quantile-based statistics vizualised by a heatmap or a simple graph. It is intended for research and experimentation; it does not place orders or provide trading advice.
 
 ## What it does
 
 - Creates a SQLite database for a Binance `USDT` market and timeframe.
 - Downloads historical candles from Binance's public REST API and updates an existing database.
-- Calculates built-in or user-defined indicators and stores them as columns in `candles`.
-- Calculates events and stores their status values as columns in `status`.
+- Calculates built-in or user-defined indicators and stores them as columns in the SQLite table `candles`.
+- Calculates events and stores their status values as columns in SQLite table `status`.
 - Plots one or more series, with positive and negative event markers when selected.
-- Produces one- and two-variable quantile statistics.
+- Produces one- and two-variable quantile statistics (classic two dimensional graph or heatmap).
 
-The built-in indicator catalogue includes moving averages, VWEMA, correlation, ATR, relative changes, returns, RSI, Bollinger bands, Savitzky-Golay filtering, and other formulas. The event catalogue includes crossings, extrema, over/under comparisons, and peak detection.
+The built-in indicator catalogue includes moving averages, VWEMA, correlation, ATR, relative changes, returns, RSI, Bollinger bands, Savitzky-Golay filtering, and other formulas. The event catalogue includes crossings, extrema, over/under comparisons, and peak detection (full list [here](indicators_and_event_list.md)).
 
 ## Requirements
 
-- Python 3.11 or newer
+- Python 3.11 or over
 - Internet access to Binance for downloads and updates
 - A desktop environment capable of displaying Matplotlib windows
 
@@ -23,7 +23,7 @@ Runtime dependencies are declared in `pyproject.toml`: `matplotlib`, `numpy`, `q
 
 ## Install and run
 
-Install Market Lab directly with pip:
+You can install Market Lab directly with pip:
 
 ```bash
 python -m pip install the-marketlab-project
@@ -34,6 +34,18 @@ Then open a Python terminal and run:
 ```python
 from market_lab import main
 main()
+```
+
+Or clone the github repo:
+
+```bash
+https://github.com/Cla1tra2algo/Market-Lab.git
+````
+
+Then lunch this file:
+
+````
+run_marketlab.py
 ```
 
 This is the supported way to launch the packaged application after installation.
@@ -47,15 +59,6 @@ At launch, choose **Create a database** or **Open a database**. When creating on
 5. **Update Data** — download newer candles and attempt to extend saved calculations.
 
 Download data before calculating an indicator or event. A window must contain no more candles than are available.
-
-
-At launch, choose **Create a database** or **Open a database**. When creating one, enter a base symbol such as `BTC` (Market Lab appends `USDT`) and choose a supported Binance timeframe. Then use the main menu:
-
-1. **Download Data** — retrieve all available history or a selected date range.
-2. **Calculate Indicators** — choose a formula, its input columns, arguments, and window.
-3. **Calculate Events** — choose a rule and the columns it should inspect.
-4. **Plot** or **Calculate Statistics** — explore saved data.
-5. **Update Data** — download newer candles and attempt to extend saved calculations.
 
 Download data before calculating an indicator or event. A window must contain no more candles than are available.
 
@@ -71,9 +74,9 @@ Each database has these main tables:
 | `events_metadata` | Equivalent metadata for each event. |
 | `database_metadata` | Symbol, timeframe, and registered custom-module information. |
 
-The downloaded candle fields are `open_time`, `open`, `high`, `low`, `close`, `volume`, `close_time`, `quote_asset_vol`, `number_of_trades`, `taker_buy_base_asset_volume`, and `taker_buy_quote_asset_volume`.
+The downloaded candle fields on BINANCE are `open_time`, `open`, `high`, `low`, `close`, `volume`, `close_time`, `quote_asset_vol`, `number_of_trades`, `taker_buy_base_asset_volume`, and `taker_buy_quote_asset_volume`.
 
-Indicator output begins at the final candle of its first window; earlier rows are left empty. Calculating a column with the same name can replace the existing column, so use clear, unique names when preserving experiments matters.
+Indicator output begins at the final candle of its first window; earlier rows are left empty. Calculating a column with the same name will ask you to replace the existing column or rename the indicator you are triying to calculate, so use clear, unique names when preserving experiments matters.
 
 ## Custom indicators and events
 
@@ -94,10 +97,20 @@ Use **Settings → Manage Custom Indicators and Events → Create custom_indicat
 | `event.py` | Built-in event functions and their registry. |
 | `indicators_service.py` / `events_service.py` | Rolling-window calculation engines. |
 | `custom_indicators.py` | Example custom module. |
+| `math_formula.py`| Registery of native indicators formulas. |
+| `event.py`| Registery of native event formulas.|
+| `validations_of_user_entry.py`|Validations of user inputs.|
+|`display.py`| Manage display for centralised display control.|
+|`_service.py` files | Manage back ground labour of MarketLab for the feature indicated.|
+
+
+
+
+
 
 ## Notes and limitations
 
-- Market data comes from Binance's public API. Availability, symbols, and historical coverage are controlled by Binance.
+- Because the market data come from BINANCE, availability, symbols, and historical coverage are controlled by Binance.
 - The application is interactive rather than a stable programmatic API.
 - SQLite files and generated custom modules are created next to the project files. Back up databases before replacing columns or registering untrusted changes.
 - This project is for analysis, not a recommendation to buy or sell any asset.
