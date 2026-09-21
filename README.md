@@ -44,9 +44,7 @@ https://github.com/Cla1tra2algo/Market-Lab.git
 
 Then lunch this file:
 
-````
-run_marketlab.py
-```
+````run_marketlab.py```
 
 This is the supported way to launch the packaged application after installation.
 

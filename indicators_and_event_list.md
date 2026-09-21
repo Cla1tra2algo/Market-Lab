@@ -18,19 +18,19 @@
 | linear_slope | slope of the line created by linear regression over the serie|
 | close_position | positino of the close in an candle|
 |standard_deviation|standard deviation of a serie|
-|zscore||
+|zscore| - |
 |log|log of each value of the serie|
 |bollinger upper band| sma + stadard deviation|
 |bollinger lower band| sma - standard deviation|
-|average gain|s|
-|average loss||
+|average gain| - |
+|average loss| - |
 |rsi||
-|stochastic||
-|typical price||
-|cci||
-|roc||
-|william||
-|Savitzky-Gollay filter||
+|stochastic| - |
+|typical price| average of the high, low and close for each candles|
+|cci| - |
+|roc| - |
+|william| - |
+|Savitzky-Gollay filter| - |
 
 
 
