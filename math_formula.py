@@ -419,7 +419,7 @@ def std_dev(data):
 
 def zscore(data):
 
-    values = data[0][-1] 
+    values = data[0][-1]
     moy    = data[1][-1]
     sigma  = data[2][-1]
 

@@ -255,7 +255,8 @@ def window_selection(active_database: MarketLabDataBase, config, err_color, root
     else:
         while True:
 
-            window = questionary.text("Window size (enter 'ALL' to choose a window size equal to the number of data):", style=config).ask()
+            window = questionary.text("Window size (enter 'ALL' to choose a window size equal to the number of data " \
+            "BUT IT MIGHT CALCULATE ONLY ONE VALUE DEPENDING ON THE NATURE OF THE INDICATOR):", style=config).ask()
 
             if window.upper() == "ALL":
                 window = "all"
@@ -269,8 +270,9 @@ def window_selection(active_database: MarketLabDataBase, config, err_color, root
             else:
                 questionary.print(f"{err}", style=err_color)
 
-    if window > 1 or window != x:
+    if type(window) == int and (window > 1 or window != x):
         name = root_name + "_" + str(window)
+
     else:
         name = root_name
 
