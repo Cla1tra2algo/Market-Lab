@@ -1,17 +1,17 @@
 # Market Lab
 
-Market Lab is an interactive Python application for manipulating Binance crypto-market data. It stores downloaded OHLCV data in SQLite, calculates various technical indicators, marks events such as a cross between two series, plots series, and produces simple quantile-based statistics vizualised by a heatmap or a simple graph. It is intended for research and experimentation; it does not place orders or provide trading advice.
+Market Lab is a CLI python app runnable in a terminal for exploring data from BINANCE crypto markets (USDT). It stores downloaded data in a SQLite database history of any -USDT symbol available on BINANCE. It also calculates indicators, events and statistics locally, can plot series, mark events on the graph, and plot classic statistic chart or heatmap.
 
 ## What it does
 
-- Creates a SQLite database for a Binance `USDT` market and timeframe.
-- Downloads historical candles from Binance's public REST API and updates an existing database.
-- Calculates built-in or user-defined indicators and stores them as columns in the SQLite table `candles`.
-- Calculates events and stores their status values as columns in SQLite table `status`.
-- Plots one or more series, with positive and negative event markers when selected.
-- Produces one- and two-variable quantile statistics (classic two dimensional graph or heatmap).
+- Opens a SQLite database for a Binance `USDT` market and timeframe.
+- Downloads and uptade historical data from BINANCE rest API`
+- Calculates and stores in the SQLite table `candles` native or user-defined indicators.
+- Calculates and stores in SQLite table `status` events.
+- Plots series and positive and negative event markers.
+- Produces one- (classic chart) or two-variable (heatmap) quantile statistics.
 
-The built-in indicator catalogue includes moving averages, VWEMA, correlation, ATR, relative changes, returns, RSI, Bollinger bands, Savitzky-Golay filtering, and other formulas. The event catalogue includes crossings, extrema, over/under comparisons, and peak detection (full list [here](indicators_and_event_list.md)).
+The nztivr indicator catalogue includes moving averages, VWEMA, correlation, ATR, relative changes, returns, RSI, Bollinger bands, Savitzky-Golay filtering, and other formulas. The event catalogue includes crossings, extrema, over/under comparisons, and peak detection (full list [here](indicators_and_event_list.md)).
 
 ## Requirements
 
@@ -21,9 +21,9 @@ The built-in indicator catalogue includes moving averages, VWEMA, correlation, A
 
 Runtime dependencies are declared in `pyproject.toml`: `matplotlib`, `numpy`, `questionary`, `requests`, `rich`, `scipy`, and `websocket-client`.
 
-## Install and run
+## How to install and run
 
-You can install Market Lab directly with pip:
+You can install Market Lab directly with pip (in a terminal if you have python):
 
 ```bash
 python -m pip install the-marketlab-project
@@ -48,33 +48,35 @@ Then lunch this file:
 
 This is the supported way to launch the packaged application after installation.
 
+### First steps: 
+
 At launch, choose **Create a database** or **Open a database**. When creating one, enter a base symbol such as `BTC` (Market Lab appends `USDT`) and choose a supported Binance timeframe. Then use the main menu:
 
-1. **Download Data** — retrieve all available history or a selected date range.
-2. **Calculate Indicators** — choose a formula, its input columns, arguments, and window.
-3. **Calculate Events** — choose a rule and the columns it should inspect.
-4. **Plot** or **Calculate Statistics** — explore saved data.
+The very first thing you will do after creating a new database, is downloading data with **Download Data** in the main menu. 
+
+
+1. **Download Data** — download all the symbol history or choose a price range of dates.
+2. **Calculate Indicators** — choose a formula, the serie it will be calcuated on, potential argumentl and window.
+3. **Calculate Events** — choose a rule and the series it should inspect.
+4. **Plot** - choose any serie to plot and any event.
+6. **Calculate Statistics** — choose the type (classic chart or heatmap), the event and the serie-s.
 5. **Update Data** — download newer candles and attempt to extend saved calculations.
-
-Download data before calculating an indicator or event. A window must contain no more candles than are available.
-
-Download data before calculating an indicator or event. A window must contain no more candles than are available.
 
 ## Data model
 
-Each database has these main tables:
+Each database (only one database per symbol and timeframe) has these tables:
 
 | Table | Purpose |
 | --- | --- |
-| `candles` | Binance OHLCV fields plus calculated indicator columns, keyed by `open_time`. |
+| `candles` | Binance candles OHLCV and calculated indicators, keyed by `open_time`. |
 | `status` | Event-status columns, keyed by `open_time`. Positive and negative values are used by plots and statistics. |
-| `indicators_metadata` | Formula name, parameters, window, arguments, and a calculation hash for each indicator. |
+| `indicators_metadata` | Formula name, parameters, window, arguments, hash for each indicator, keyed on `idicator_name`. |
 | `events_metadata` | Equivalent metadata for each event. |
 | `database_metadata` | Symbol, timeframe, and registered custom-module information. |
 
 The downloaded candle fields on BINANCE are `open_time`, `open`, `high`, `low`, `close`, `volume`, `close_time`, `quote_asset_vol`, `number_of_trades`, `taker_buy_base_asset_volume`, and `taker_buy_quote_asset_volume`.
 
-Indicator output begins at the final candle of its first window; earlier rows are left empty. Calculating a column with the same name will ask you to replace the existing column or rename the indicator you are triying to calculate, so use clear, unique names when preserving experiments matters.
+Indicators values are calcutated on the last candle of the window, the others row are left empty. Trying to calculate a indicator with an name already used will ask to remplace the calculated rows or remplace the name of the indicator you are trying to calculate, so choose clear an specific name.
 
 ## Custom indicators and events
 
@@ -115,7 +117,7 @@ Use **Settings → Manage Custom Indicators and Events → Create custom_indicat
 
 ## Verification
 
-The repository includes a lightweight custom-module smoke test:
+The repository includes a beta test file for custom-modules:
 
 ```bash
 python test_smoke.py
